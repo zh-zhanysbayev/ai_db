@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- ai_db uses a git sha256 object format that the SDK's SourceLink task cannot read. -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+  </PropertyGroup>
+</Project>
