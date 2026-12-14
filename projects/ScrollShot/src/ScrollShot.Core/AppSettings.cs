@@ -8,6 +8,7 @@ public sealed class AppSettings
     public const string DefaultHotkey = "F9";
     public const int DefaultBurstPauseMs = 350;
     public const int DefaultDragEndPauseMs = 600;
+    public const int DefaultSampleIntervalMs = 100;
 
     public string Hotkey { get; set; } = DefaultHotkey;
 
@@ -17,10 +18,14 @@ public sealed class AppSettings
     /// </summary>
     public int BurstPauseMs { get; set; } = DefaultBurstPauseMs;
 
-    /// <summary>Pointer standing still this long while drawing the rectangle ends the drag and takes frame 1. Requires verification in live test.</summary>
+    /// <summary>Not used for locking any more (cycle 6: the rectangle stays adjustable until the first wheel movement). Kept because the settings window still shows it.</summary>
     public int DragEndPauseMs { get; set; } = DefaultDragEndPauseMs;
 
+    /// <summary>Interval between samples of the rectangle while the wheel moves, 50-300 ms. In settings.json only, not in the settings window. Requires verification in live test.</summary>
+    public int SampleIntervalMs { get; set; } = DefaultSampleIntervalMs;
+
     public const int MinBurstPauseMs = 100, MaxBurstPauseMs = 2000;
+    public const int MinSampleIntervalMs = 50, MaxSampleIntervalMs = 300;
     public const int MinDragEndPauseMs = 200, MaxDragEndPauseMs = 3000;
 
     /// <summary>Burst limit shown in the settings window. Fixed at 5 for now; not stored in the file.</summary>
@@ -41,6 +46,8 @@ public sealed class AppSettings
             errors.Add($"Burst pause must be {MinBurstPauseMs}-{MaxBurstPauseMs} ms.");
         if (DragEndPauseMs is < MinDragEndPauseMs or > MaxDragEndPauseMs)
             errors.Add($"Drag-end pause must be {MinDragEndPauseMs}-{MaxDragEndPauseMs} ms.");
+        if (SampleIntervalMs is < MinSampleIntervalMs or > MaxSampleIntervalMs)
+            errors.Add($"Sample interval must be {MinSampleIntervalMs}-{MaxSampleIntervalMs} ms.");
         return errors;
     }
 

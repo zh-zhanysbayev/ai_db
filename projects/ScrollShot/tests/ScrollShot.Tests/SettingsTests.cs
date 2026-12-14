@@ -120,4 +120,27 @@ public class SettingsTests
         Assert.Empty(m.Windows);
         Assert.True(m.AllExcluded);
     }
+
+    [Fact]
+    public void SampleInterval_DefaultsTo100_AndIsRangeChecked()
+    {
+        Assert.Equal(100, new AppSettings().SampleIntervalMs);
+        Assert.Empty(new AppSettings { SampleIntervalMs = 50 }.Validate());
+        Assert.Empty(new AppSettings { SampleIntervalMs = 300 }.Validate());
+        Assert.NotEmpty(new AppSettings { SampleIntervalMs = 49 }.Validate());
+        Assert.NotEmpty(new AppSettings { SampleIntervalMs = 301 }.Validate());
+    }
+
+    [Fact]
+    public void SampleInterval_IsReadFromTheFile()
+    {
+        var path = TempPath();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "{ \"SampleIntervalMs\": 150 }");
+            Assert.Equal(150, AppSettings.Load(path).SampleIntervalMs);
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
+    }
 }

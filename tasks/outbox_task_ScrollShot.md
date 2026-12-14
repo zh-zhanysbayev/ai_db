@@ -1,103 +1,48 @@
 # outbox_task_ScrollShot
 
 Project: ScrollShot
-Cycle: 5 (fix round: overlay blocks wheel; black captures after first use)
-Status: **success on build and automated tests; step 7 requires the owner's live test.** Step 7 (selection outline) added after the step 6 result: the full-screen overlay window was the wheel blocker.
-Branch: `scrollshot/cycle-5` (pushed to origin, not merged into `main`). Base: `scrollshot/cycle-4` at `a0252b3`.
-Commit: head of `scrollshot/cycle-5`.
-Task files were read from `origin/main` (`aecc3ca`).
+Cycle: 6 (adjustable rectangle and sampling during scroll)
+Status: **success on build and automated tests; the live behaviour requires the owner's test (Firefox)**
+Branch: `scrollshot/cycle-6` (pushed to origin, not merged into `main`). Base: `origin/scrollshot/cycle-5` at `e3cc4f3`.
+Commit: head of `scrollshot/cycle-6`.
+Task files were read from `origin/main`.
 
-## Wheel path taken
-**Step 5 (SendMessageTimeout to the deepest child, from a worker thread).** History: steps 1-3 fixed the black captures but not the wheel. Step 4 (PostMessage to the top-level window) was implemented after the first failed live test; in the second live test screenshots worked but the target ignored the posted message (Firefox `MozillaWindowClass`, Explorer `CabinetWClass`; log `post ok`, every burst `NoNewContent`). Step 5 replaces the PostMessage in step 4; the step 4 routing (which window is below the overlay) is kept.
-If step 5 fails too, the inbox says the next move is a different visual signal for camera mode. That is a spec change and needs the owner's approval; I did not start it.
+## What was done
+1. **Adjustable rectangle.** The 600 ms "drag ended" lock is removed. While LMB is held the rectangle follows the pointer in any direction, however long it rests. Frame 1 is taken at the first wheel movement (synchronously inside the wheel event, before the page moves) or at LMB release if the wheel never moves. From frame 1 on the rectangle is fixed. The outline windows follow every change (cycle 5 code unchanged).
+2. **Sampling during wheel movement.** From the first wheel movement until the burst pause, the rectangle is sampled every `SampleIntervalMs`. A burst still starts at the first wheel event after idle and ends after `BurstPauseMs` without wheel events; the last sample is taken at that pause. Each burst counts once toward the limit of 5.
+3. **Incremental stitching with a memory cap** (`FrameStitcher`, rewritten). A sample is matched to the last kept sample by row overlap; if it adds enough new rows (half a screen of the body) its rows are copied into one growing buffer and the raw sample is cleared at once. Memory holds only: the last kept sample (for matching), one tail candidate, and the buffer. The buffer is allocated once at its cap: **5 selection heights** (header + body + footer rows count). For 718x658 that is 718*658*4*5 = 9.45 MB. A sample that would exceed the cap is refused (`MemoryCap`); the capture then ends exactly like the burst limit: copy at once, green frame, motor idles until LMB release, no second copy. Everything is zeroed after the copy or on F9 interrupt.
+   - Sticky header and footer are measured at the first scroll (rows identical at the same screen position) and stored apart; the buffer holds body rows only; the header is drawn once at the top and the footer of the lowest sample at the bottom. Up/down order, lazy-loading tolerance and repeated-content rules from cycle 3 are unchanged.
+4. **Counts and tail in the log.** `Copied to clipboard: stitched 3 kept + tail 1 into 718x590 physical (...)`. Kept includes frame 1. The size in the log is the size of the image handed to the clipboard (tested to match).
+5. **Per-burst log line:** `Burst N/5: kept K of S` when something was kept; otherwise `Burst N/5: NoOverlap (kept 0 of S)` (or `TooLittleNewContent`, `NoNewContent`; if both kinds occurred the more telling one is shown). Samples are not logged one by one.
+6. **Unchanged:** frame 1 at LMB release, F9 interrupt with no copy, green limit frame, outline windows, cycle 5 diagnostic keys (default off), and the clipboard format (step 7: no change). `DragEndPauseMs` stays in `settings.json` and in the settings window, because the settings window still uses it; it is no longer used for locking (the window hint says so). `SampleIntervalMs` is in `settings.json` only (not in the window); the window keeps its value when saving.
 
-## Step 7 (this round): selection outline instead of a full-screen overlay
-Steps 1-6 stay as they are, except that the full-screen dim is gone from the normal path.
-- **No full-screen window and no dim layer.** F9 held (camera mode) now shows nothing by itself. This changes spec item 2 ("F9 held dims the screen"); the owner chose the outline (2026-12-15 per the inbox).
-- **Selection outline:** four thin solid bars (2 px) just outside the rectangle (top, bottom, left, right), so they never cover the captured area. They follow the pointer while the rectangle is drawn. Geometry is in `ScrollShot.Core/Capture/OutlineGeometry.cs`.
-- **Limit frame:** four 6 px edge bars per monitor (top, bottom, left, right), not covering the centre.
-- **Each bar** is an `OverlayWindow`: opaque, not layered (`AllowsTransparency=false`), `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`, `WDA_EXCLUDEFROMCAPTURE`. Styles and exclusion are applied at creation, on every show, and repaired if lost (steps 1-3 logic kept). Bars are created when needed, closed when not needed, and all closed when camera mode ends.
-- **Log on each show of a bar:** `Overlay <kind> <side> bar shown: rectangle ...; window ...; WS_EX_TRANSPARENT=... display affinity=0x11` (repairs are logged as `REPAIRED`). Moving a visible bar is not logged (it would write a line per mouse move).
-- **Capture-area diagnostics, for every capture:**
-  - `Capture area: selection physical X,Y WxH; logical WxH; scale factor S; frame 1 grabbed WxH physical`
-  - `Copied to clipboard: N frames stitched into WxH physical (WxH logical, scale S); selection was WxH physical`
-  - `Grab clipped to the virtual screen: wanted ..., got ..., (virtual screen ...)` if the grab had to be cut.
-  - The scale is the monitor DPI / 96 (`GetDpiForMonitor`). Numbers in the log use the invariant culture.
-- The wheel forwarding (steps 4-5) is still in the hook but should now rarely trigger: it only acts when a bar is the window under the cursor. `DiagnosticNoOverlay` is kept (default false).
-- Observation to keep: with LMB held the page froze inside the rectangle too. With the outline there is no window over the rectangle, so this should be gone; the live test decides.
-
-## Owner test (step 7)
-Restart ScrollShot (it must be the new build), make sure both diagnostic keys are false. Open Firefox with a long page. Hold F9, press and hold LMB and draw a rectangle over the page, then scroll the wheel **once**, then release (and take the screenshot by pasting it into a document).
-Look for:
-1. **Screen:** no dim, only a thin blue frame around the rectangle (and a thin green frame at the monitor edges after the 5th burst). The page scrolls under it, with F9 held and also with LMB held.
-2. **Log, `Overlay selection ... bar shown` lines:** `WS_EX_TRANSPARENT=True`, `display affinity=0x11` for all four bars.
-3. **Log, `Capture area:`:** physical size vs logical size and the scale factor. If the pasted picture covers only a third of the selection, compare: (a) the physical selection, (b) `frame 1 grabbed`, (c) the stitched size, (d) any `Grab clipped` line. A scale factor of 1.00 on a high-DPI screen would mean the process is not seeing the real DPI.
-4. **Log, burst lines:** `Burst 1/5: Kept` (not `NoNewContent`) after the page moved. If the wheel was forwarded the log has `Wheel forwarded ...`; with the outline it should appear only when the cursor is exactly on a bar, and each notch must move the page once.
-5. **Pasted picture:** the blue frame must not be in it.
-Send the log of that run.
-
-## Step 6 (previous round): diagnostic split
-Only step 6 was implemented. Normal behaviour is unchanged (both keys are off by default).
-- `settings.json` has two new keys, both `false` by default (`AppSettings.DiagnosticNoOverlay`, `DiagnosticNoForward`). They are not in the settings window. Saving from the settings window keeps their current values (it would otherwise have wiped them).
-- `"DiagnosticNoOverlay": true`: camera mode runs (hook, LMB, frames) but `OverlayManager` creates and shows no window.
-- `"DiagnosticNoForward": true`: the hook does not forward the wheel (no queue, no worker call). The wheel event is still not consumed.
-- Startup log: `Diagnostic keys: none (normal run)` or `Diagnostic keys ON: <names> (this is NOT a normal run)`.
-- Changes need an app restart (settings are read at startup).
-- Owner's observation recorded, not designed around: with LMB held the page also freezes inside the rectangle (no scroll).
-
-## Owner test
-Set one key at a time in `%APPDATA%\ScrollShot\settings.json`, restart ScrollShot, check the first log line says which key is on. Hold F9, **no LMB**, scroll the wheel over Firefox (and an Explorer folder).
-1. `"DiagnosticNoOverlay": true` (no overlay window at all): does the page scroll?
-   - **Scrolls:** the overlay window is the blocker (the hook and the mode are fine). Next: change how the overlay is shown (a different visual signal) or make it truly invisible to wheel routing.
-   - **Does not scroll:** the overlay is not the (only) blocker; the hook or the mode itself blocks the wheel. Next: look at the hook (for example the hook slows the wheel delivery, or the mode changes focus).
-2. `"DiagnosticNoForward": true` (overlay shown, wheel not forwarded): does the page scroll?
-   - **Scrolls:** the hook alone does not block, and my forwarding was not needed or it was making things worse (check for double scroll in the log). The overlay then does not block this wheel route.
-   - **Does not scroll:** consistent with the overlay or the mode blocking; compare with test 1. Both tests failing points at the hook or the mode, not the overlay.
-Turn the key back to `false` (or remove it) after each test.
-
-## What was done (steps 1-5)
-1. **Diagnostics (first).**
-   - Every time an overlay window becomes visible, the log gets one line: monitor rectangle, real window rectangle, `WS_EX_TRANSPARENT`, `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW` (read with `GetWindowLongPtr`), and the value from `GetWindowDisplayAffinity`. Example: `Overlay shown: monitor 0,0 1920x1080; window 0,0 1920x1080; WS_EX_TRANSPARENT=True ... display affinity=0x11`.
-   - Not on every state update: that would write a line per mouse move. Instead the styles and affinity are read back on every update, and a line `Overlay REPAIRED (style or affinity was lost)` is written if anything had been lost.
-   - `CaptureController` logs `WARNING: frame 1 is black (mean ...)` or `WARNING: burst N is black (...)` when a grabbed frame has a mean below 2 per channel (`Frame.MeanChannel`, sampled, never writes pixels).
-2. **Fresh windows per session.** `OverlayManager` creates the overlay windows when camera mode turns on and closes them when it turns off (`Hide()` now closes). No window is reused across sessions.
-3. **Styles and exclusion re-applied.** `OverlayWindow.ApplyProtection` (click-through styles, exact bounds, `WDA_EXCLUDEFROMCAPTURE`) runs at creation and on every show, and again whenever a state update finds a style or the affinity missing. It is idempotent.
-4. **Step 4: wheel forwarding (routing kept; the PostMessage was replaced by step 5)** (`WheelRouting.cs`, `MouseHook.cs`).
-   - On every wheel step the hook still calls the controller and still does not consume the event.
-   - It then lists the visible top-level windows in Z-order (`EnumWindows`) and asks `WheelRouting.Choose`: if the topmost window that contains the cursor is an overlay, the target is the first window below it. Hidden, minimized, cloaked and click-through (`WS_EX_TRANSPARENT`) windows never count as the target.
-   - The wheel step is posted with `PostMessage(WM_MOUSEWHEEL)` to that top-level window. `wParam` = the wheel delta from the hook in the high word, no key flags (the left button is consumed); `lParam` = screen x, y. The inbox said "same wParam and lParam": the hook's own `wParam` is only the message id, so the equivalent message values are rebuilt from the hook data.
-   - When no overlay is on top (for example camera mode off), nothing is forwarded, so there is no double scrolling.
-   - Path log lines: `Wheel forwarded past overlay to 0x... (class) (post ok)`, or `Wheel: overlay is under the cursor but no window below it was found; not forwarded`, or the post error.
-   - `OverlayManager.IsOverlay` tells the hook which windows are ours.
-5. **Step 5: SendMessageTimeout to the deepest child** (`WheelForwarder.cs`, `WheelRouting.DeepestChild`).
-   - The hook decides at event time (as in step 4) whether an overlay is topmost under the cursor and which top-level window is below it. If so it only queues a job and returns at once. It never sends inside the hook.
-   - One background worker thread takes the jobs in order. It walks down from the top-level window with `ScreenToClient` + `ChildWindowFromPointEx(CWP_SKIPINVISIBLE)` until no child is found (loop and depth guarded), then calls `SendMessageTimeout(WM_MOUSEWHEEL, SMTO_ABORTIFHUNG, 50 ms)` on that child. The wheel delta and screen position are rebuilt from the hook data as in step 4. The original wheel event is still not consumed.
-   - Log line for each forward (steps 6 and 7 of the inbox): top-level class and handle, child class and handle, the return value of `SendMessageTimeout` and the message result, last error when it returned 0, whether it timed out (error 1460), and the words "overlay was topmost under cursor" (the forward only happens in that case). A full queue (256) drops the step and logs it.
-   - `AppLog` now takes a lock because the worker writes too.
-6. Cycle 3 logic (frame 1, bursts, limit, copy, F9 interrupt) and the settings window are unchanged.
+## Values I chose (`requires verification`)
+- **Sample interval:** `SampleIntervalMs = 100` (allowed 50-300, validated).
+- **Memory cap:** 5 selection heights (as the inbox says). Hitting it ends the capture like the limit; this is my reading of "must not exceed" (the alternative is to drop samples and carry on). `requires verification`.
+- **Burst pause:** unchanged at `BurstPauseMs = 350`.
+- **Keep threshold:** a sample must add at least half of the body height (unchanged from cycle 3). With 100 ms sampling a slow scroll gives many small samples; the tail logic and the next sample (compared with the last kept one) collect them, so nothing is lost, but the keep rule is untested on real scrolling.
 
 ## Test results
 - `dotnet build ScrollShot.sln -c Release`: 0 warnings, 0 errors.
-- `dotnet test ScrollShot.sln -c Release` (desktop tests off by default): **118 passed, 0 failed, 4 skipped** (the 4 skipped are the desktop overlay tests).
-- Desktop tests (`OverlayExclusionTests`, `OverlaySessionTests`) now use `[DesktopFact]` and run only with `SCROLLSHOT_DESKTOP_TESTS=1`. I did not run them this round, so no window was created. The exclusion test now closes its backdrop and overlay windows in a `finally` block; the session tests already dispose their manager through `using`.
-- New tests (pure logic, no display): `DeepestChildTests` (walks to the deepest child, no child, child equals parent, cycle, the screen point reaches every level); `WheelRoutingTests` from step 4 still pass.
-- Not tested automatically: the real `SendMessageTimeout` into Firefox or Explorer. I did not open applications, move the mouse, press keys, use the screen or start ScrollShot.
+- `dotnet test ScrollShot.sln -c Release` (desktop tests off by default): **141 passed, 0 failed, 4 skipped** (the 4 desktop overlay tests).
+- New or changed tests:
+  - Rectangle still changes the capture area after a long pause, until the first wheel movement, then is fixed.
+  - Fast scroll of 250 rows with a 100-row selection: stitches fully when sampled at 60-row steps (pixel-checked); the same scroll with one sample at the pause gives `NoOverlap` and only frame 1.
+  - Burst log line (`kept 3 of 4`), one line per burst, sample timer reschedules and stops at the pause.
+  - Memory cap at controller level (capture ends, green frame, copy of 460 rows, no second copy) and at stitcher level (header/footer counted, buffer bytes within 5 heights, raw samples cleared at once, buffer zeroed).
+  - Kept and tail counts in the log match the clipboard size.
+  - `SampleIntervalMs` default, range and file read.
+- Not tested automatically: real scrolling and sampling speed in Firefox, real clipboard paste.
 
-## Process check (step 7 round)
-Build: 0 warnings, 0 errors. Tests: **128 passed, 0 failed, 4 skipped** (desktop tests off; new: `OutlineGeometryTests` (4) and capture-area diagnostics tests (2); the desktop overlay tests were adapted to the bars but not run, so their updated expectations are unverified). `tasklist` / process list: **no `testhost` and no `ScrollShot` process is running.** I did not open applications, move the mouse, press keys or use the screen, and did not start ScrollShot.
+## Process check
+`tasklist` / process list: **no `testhost` and no `ScrollShot.App.exe` is running.** I did not open applications, move the mouse, press keys or use the screen, and did not start ScrollShot.
 
-## Process check (step 6 round)
-Build: 0 warnings, 0 errors. Tests: **122 passed, 0 failed, 4 skipped** (desktop tests off; 4 new tests for the diagnostic keys and the suppressed overlay manager, which needs no display). No `testhost` is running. **A `ScrollShot.App.exe` (PID 2416) is running; I did not start it and did not stop it** (it is presumably your own instance, and it runs the old build until restarted).
-
-## Process check (previous round)
-`tasklist` / process list: **no `testhost` and no `ScrollShot` process is running.** Three `dotnet.exe` processes remain: two MSBuild node processes and the Roslyn compiler server (`VBCSCompiler`), left by my builds; they are idle build servers and exit on their own. I left them because killing them is not needed for the check.
-
-## Requires verification (live test)
-- **Owner's live test (Firefox maximized, and an Explorer folder with many files):** with F9 and LMB held, the wheel scrolls the page and bursts show changing frames, not `NoNewContent`.
-- Whether `SendMessageTimeout` to the child reaches the content (step 5). Read the log: child class (Firefox may have no child, then the top-level is the target), return value, last error, timed out.
-- Whether the forwarded wheel and the original event never both scroll (step 7): each notch should move the page once. The log says the overlay was topmost at the time of each forward.
-- Request to the owner: I cannot judge scrolling without the screen, so please run the live test and send the log.
-- Whether step 3 alone restores wheel scrolling in Firefox with F9 held (decides whether step 4 is needed).
-- Whether the first and every later capture in one app run show page content, not black. If a capture is still black, the log now shows the overlay state and the black warning for that frame.
-- Whether creating windows per session adds a visible delay when camera mode turns on. Not measured.
-- Suspected cause (windows reused, styles set once) is unconfirmed; the diagnostic lines will show it.
+## Owner test (cycle 6 acceptance)
+Restart ScrollShot (new build; diagnostic keys false). In Firefox with a long page: hold F9, hold LMB and draw a **small** rectangle, **pause for 1 second**, then **resize it** (drag the pointer to make it larger), then scroll the wheel (several bursts, a few seconds), release LMB, paste into a document.
+Look for:
+1. The outline follows the pointer after the pause; the rectangle does not lock before the wheel moves.
+2. Log, `Capture area:` line appears only at the first wheel movement and shows the **resized** rectangle.
+3. Log, one `Burst N/5:` line per burst with `kept K of S`, **K greater than 1 for most bursts**. S should be about burst length / 100 ms. If K is 0 with `NoOverlap`, the page moved more than the rectangle height between two samples: lower `SampleIntervalMs` (50) or use a taller rectangle.
+4. Log, `Copied to clipboard: stitched K kept + tail T into WxH`: the pasted picture has the same size and is more than frame 1 (taller than the rectangle).
+5. After 5 bursts: the green frame at the monitor edges and the copy at once; LMB release does not copy again. Also check for a `Memory cap reached` line (then the capture ended earlier than 5 bursts).
+6. No blue outline or green frame in the pasted picture. If the picture quality is poor, send an example (step 7: not changed in this cycle).

@@ -34,7 +34,7 @@ public partial class App : System.Windows.Application
         };
 
         _host = new CaptureHost(new OverlayManager(suppressed: settings.DiagnosticNoOverlay), text => Notify(text, ToolTipIcon.Info));
-        _controller = new CaptureController(_host, new CaptureOptions(settings.BurstPauseMs, settings.DragEndPauseMs));
+        _controller = new CaptureController(_host, new CaptureOptions(settings.BurstPauseMs, settings.SampleIntervalMs));
         _controller.Log += AppLog.Write;
         _mouse = new MouseHook(_controller, hwnd => _host!.IsOverlay(hwnd), forwardWheel: !settings.DiagnosticNoForward);
 

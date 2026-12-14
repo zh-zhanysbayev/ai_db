@@ -250,4 +250,76 @@ public class StitcherTests
         Assert.Equal(0, s.KeptCount);
         Assert.False(s.HasTail);
     }
+
+    [Fact]
+    public void MemoryCap_RefusesASampleThatWouldExceedFiveSelectionHeights()
+    {
+        var s = new FrameStitcher();
+        s.Add(TestScene.Render(0, View));
+        var outcomes = new List<AddOutcome>();
+        for (var i = 1; i <= 8; i++) outcomes.Add(s.Add(TestScene.Render(i * 60, View)));
+
+        Assert.Equal(AddOutcome.MemoryCap, outcomes[6]);                  // 100 + 7 * 60 = 520 > 500
+        Assert.Equal(AddOutcome.Kept, outcomes[5]);                       // 100 + 6 * 60 = 460
+        Assert.True(s.BufferBytes <= 5L * View * TestScene.Width * 4);
+        var r = Stitch(s);
+        Assert.Equal(460, r.Height);
+        AssertRows(r, (y, x) => TestScene.Pixel(y, x));
+    }
+
+    [Fact]
+    public void MemoryCap_CountsHeaderAndFooter()
+    {
+        var s = new FrameStitcher();
+        s.Add(TestScene.Render(0, View, 10, 8));
+        for (var i = 1; i <= 8; i++) s.Add(TestScene.Render(i * 60, View, 10, 8));
+        Assert.True(s.BufferBytes <= 5L * View * TestScene.Width * 4);
+        Assert.True(Stitch(s).Height <= 5 * View);
+    }
+
+    [Fact]
+    public void KeptSample_IsDroppedAtOnce_OnlyTheLastKeptAndTheTailStayInMemory()
+    {
+        var f1 = TestScene.Render(0, View);
+        var f2 = TestScene.Render(60, View);
+        var f3 = TestScene.Render(120, View);
+        var tail = TestScene.Render(140, View);
+        var s = new FrameStitcher();
+        s.Add(f1); s.Add(f2);
+        Assert.True(f1.IsCleared);        // appended to the buffer, raw copy gone
+        Assert.False(f2.IsCleared);       // kept for matching the next sample
+        s.Add(f3);
+        Assert.True(f2.IsCleared);
+        s.Add(tail);
+        Assert.False(f3.IsCleared);
+        Assert.False(tail.IsCleared);
+        s.Clear();
+        Assert.True(f3.IsCleared);
+        Assert.True(tail.IsCleared);
+        Assert.Equal(0, s.BufferBytes);
+    }
+
+    [Fact]
+    public void BuildWithCounts_ReportsKeptAndTail()
+    {
+        var s = new FrameStitcher();
+        s.Add(TestScene.Render(0, View));
+        s.Add(TestScene.Render(60, View));
+        s.Add(TestScene.Render(80, View));   // tail
+        var r = s.BuildWithCounts()!;
+        Assert.Equal(2, r.Kept);
+        Assert.Equal(1, r.TailUsed);
+        Assert.Equal(180, r.Image.Height);
+    }
+
+    [Fact]
+    public void SmallerSamples_ThatOverlapEachOther_BuildAFullResult()
+    {
+        // 100 ms sampling during a fast scroll: 12 samples of 45 rows each.
+        var s = new FrameStitcher();
+        for (var i = 0; i <= 12; i++) s.Add(TestScene.Render(i * 45, View));
+        var r = Stitch(s);
+        Assert.True(r.Height <= 5 * View);
+        AssertRows(r, (y, x) => TestScene.Pixel(y, x));
+    }
 }

@@ -46,7 +46,7 @@ internal sealed class SettingsWindow : Window
                 Children =
                 {
                     Row("Burst pause (ms)", _burstPause, $"No wheel events for this long ends a scroll burst ({AppSettings.MinBurstPauseMs}-{AppSettings.MaxBurstPauseMs})."),
-                    Row("Drag-end pause (ms)", _dragPause, $"Pointer standing still this long ends the drag and takes frame 1 ({AppSettings.MinDragEndPauseMs}-{AppSettings.MaxDragEndPauseMs})."),
+                    Row("Drag-end pause (ms)", _dragPause, $"Not used since cycle 6: the rectangle stays adjustable until the first wheel movement ({AppSettings.MinDragEndPauseMs}-{AppSettings.MaxDragEndPauseMs})."),
                 },
             },
         };
@@ -112,6 +112,7 @@ internal sealed class SettingsWindow : Window
             Hotkey = _hotkey.Text.Trim(),
             DiagnosticNoOverlay = _current.DiagnosticNoOverlay,
             DiagnosticNoForward = _current.DiagnosticNoForward,
+            SampleIntervalMs = _current.SampleIntervalMs, // settings.json only, not in this window
         };
         if (!int.TryParse(_burstPause.Text, out var burst) || !int.TryParse(_dragPause.Text, out var drag))
         {

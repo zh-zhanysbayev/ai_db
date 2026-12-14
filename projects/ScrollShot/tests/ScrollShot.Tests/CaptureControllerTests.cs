@@ -58,14 +58,24 @@ internal sealed class FakeHost : ICaptureHost
     public double Scale { get; set; } = 1.0;
     public double GetScale(ScreenRect area) => Scale;
 
-    /// <summary>The pause passes: the live timer fires (the newest one).</summary>
-    public void Pause()
+    public int PauseMs { get; set; } = 111;
+    public int SampleMs { get; set; } = 55;
+
+    private void Fire(int delayMs)
     {
-        var t = Live.Last();
+        var t = Live.Single(x => x.DelayMs == delayMs);
         var a = t.Action!;
         t.Action = null;
         a();
     }
+
+    /// <summary>The burst pause passes: the last sample of the burst is taken and the burst ends.</summary>
+    public void Pause() => Fire(PauseMs);
+
+    /// <summary>The sample interval passes: one sample of the rectangle is taken.</summary>
+    public void Sample() => Fire(SampleMs);
+
+    public FakeTimer BurstTimer => Live.Single(t => t.DelayMs == PauseMs);
 }
 
 public class CaptureControllerTests
@@ -78,7 +88,7 @@ public class CaptureControllerTests
 
     public CaptureControllerTests()
     {
-        _c = new CaptureController(_host, new CaptureOptions(BurstPauseMs: 111, DragEndPauseMs: 222));
+        _c = new CaptureController(_host, new CaptureOptions(BurstPauseMs: 111, SampleIntervalMs: 55));
         _c.Log += _log.Add;
     }
 
@@ -172,27 +182,24 @@ public class CaptureControllerTests
     }
 
     [Fact]
-    public void Frame1_IsTakenAtDragEnd_WhenThePointerStandsStill()
+    public void Rectangle_StaysAdjustable_AfterALongPause_UntilTheFirstWheelMovement()
     {
-        StartCapture();
-        var t = _host.Live.Single();
-        Assert.Equal(222, t.DelayMs);   // injectable drag-end pause
-        _host.Pause();
-        Assert.Single(_host.Grabs);
+        StartCapture();                       // 20x100 rectangle, pointer at rest
+        // One second (and much more) passes: nothing fires, nothing locks.
+        Assert.Empty(_host.Live);
+        Assert.False(_c.AreaLocked);
+        Assert.Empty(_host.Grabs);
+
+        _c.Move(220, 400);                    // stretch it after the pause
+        Assert.Equal(new ScreenRect(100, 100, 120, 300), _c.Area);
+        Assert.Equal(new ScreenRect(100, 100, 120, 300), _host.Current.Selection);
+
+        _c.Wheel();                           // frame 1 is taken now, with the new area
+        Assert.Equal(new ScreenRect(100, 100, 120, 300), _host.Grabs.Single());
         Assert.True(_c.AreaLocked);
 
-        _c.Wheel();                     // first wheel event does not take frame 1 again
-        Assert.Single(_host.Grabs);
-    }
-
-    [Fact]
-    public void Frame1_MovingThePointer_RestartsTheDragEndTimer()
-    {
-        StartCapture();
-        var first = _host.Live.Single();
-        _c.Move(130, 210);
-        Assert.True(first.Cancelled);
-        Assert.Single(_host.Live);
+        _c.Move(500, 500);                    // fixed from here on
+        Assert.Equal(new ScreenRect(100, 100, 120, 300), _c.Area);
     }
 
     [Fact]
@@ -237,7 +244,7 @@ public class CaptureControllerTests
         Assert.Contains("frame 1 grabbed 20x200", area);   // the fake grabs 20 px wide frames
 
         var copied = _log.Single(l => l.StartsWith("Copied to clipboard:"));
-        Assert.Contains("stitched into 20x300 physical", copied);
+        Assert.Contains("into 20x300 physical", copied);
         Assert.Contains("(16x240 logical, scale 1.25)", copied);
         Assert.Contains("selection was 200x200 physical", copied);
     }
@@ -254,6 +261,117 @@ public class CaptureControllerTests
         Assert.Equal(2, _log.Count(l => l.StartsWith("Copied to clipboard:")));
     }
 
+    // ---- sampling during the wheel movement ----
+
+    [Fact]
+    public void Sampling_FastScroll_LargerThanTheSelection_StillStitches_WhenSamplesOverlap()
+    {
+        StartCapture();                       // selection is 100 rows high
+        _c.Wheel();
+        for (var i = 0; i < 4; i++)
+        {
+            _host.Scroll += 60;               // 60 rows per sample interval: samples overlap by 40 rows
+            _host.Sample();
+            _c.Wheel();                       // the wheel keeps moving
+        }
+        _host.Scroll += 10;                   // the whole burst scrolled 250 rows: more than the selection height
+        _host.Pause();
+        _c.LeftUp();
+
+        Assert.Equal(AreaHeight + 250, _host.ClipboardHeights.Single());
+        for (var y = 0; y < 350; y += 11)
+            Assert.Equal(TestScene.Pixel(y, 3), TestScene.At(_host.Clipboard[0], y, 3));
+    }
+
+    [Fact]
+    public void Sampling_Off_TheSameScrollAsOneJump_HasNoOverlap_AndOnlyFrame1Remains()
+    {
+        StartCapture();
+        _c.Wheel();
+        _host.Scroll += 250;                  // one sample at the pause only: no overlap with frame 1
+        _host.Pause();
+        _c.LeftUp();
+        Assert.Equal(AreaHeight, _host.ClipboardHeights.Single());
+        Assert.Contains(_log, l => l.StartsWith("Burst 1/5: NoOverlap (kept 0 of 1)"));
+    }
+
+    [Fact]
+    public void Sampling_IsLoggedOncePerBurst_NotPerSample()
+    {
+        StartCapture();
+        _c.Wheel();
+        for (var i = 0; i < 3; i++) { _host.Scroll += 60; _host.Sample(); }
+        _host.Scroll += 5;
+        _host.Pause();
+        Assert.Single(_log, l => l.StartsWith("Burst "));
+        Assert.Contains("Burst 1/5: kept 3 of 4", _log.Single(l => l.StartsWith("Burst ")));  // the last sample (+5) is too small
+    }
+
+    [Fact]
+    public void Sampling_TimerKeepsRunningWhileTheBurstLasts_AndStopsAtThePause()
+    {
+        StartCapture();
+        _c.Wheel();
+        Assert.Contains(_host.Live, t => t.DelayMs == 55);
+        _host.Sample();
+        Assert.Contains(_host.Live, t => t.DelayMs == 55);   // rescheduled
+        _host.Pause();
+        Assert.DoesNotContain(_host.Live, t => t.DelayMs == 55);
+    }
+
+    // ---- memory cap ----
+
+    [Fact]
+    public void MemoryCap_BufferNeverExceedsFiveSelectionHeights_AndTheCaptureEndsLikeTheLimit()
+    {
+        StartCapture();                       // 20 x 100 rows
+        _c.Wheel();
+        for (var i = 0; i < 20 && _c.Phase == CapturePhase.Selecting; i++)
+        {
+            _host.Scroll += 60;
+            _host.Sample();
+        }
+        Assert.Equal(CapturePhase.Limited, _c.Phase);
+        Assert.True(_host.Current.LimitReached);
+        var height = _host.ClipboardHeights.Single();
+        Assert.True(height <= 5 * AreaHeight, $"copied {height} rows");
+        Assert.Equal(AreaHeight + 6 * 60, height);            // 7th step would be 520 > 500
+        Assert.Contains(_log, l => l.Contains("Memory cap reached"));
+        Assert.Equal(0, _c.KeptFrameCount);                   // buffer zeroed after the copy
+        _c.LeftUp();
+        Assert.Single(_host.Clipboard);                       // release does not copy again
+    }
+
+    // ---- kept and tail in the log ----
+
+    [Fact]
+    public void Log_CountsKeptAndTailSeparately_AndTheClipboardMatchesTheLoggedSize()
+    {
+        StartCapture();
+        _c.Wheel();
+        _host.Scroll += 60; _host.Sample();   // kept
+        _host.Scroll += 60; _host.Sample();   // kept
+        _host.Scroll += 20;                   // too little: becomes the tail
+        _host.Pause();
+        _c.LeftUp();
+
+        var copied = _log.Single(l => l.StartsWith("Copied to clipboard:"));
+        Assert.Contains("stitched 3 kept + tail 1 into 20x240 physical", copied);   // frame 1 + 2 kept; 100 + 60 + 60 + 20
+        Assert.Equal(240, _host.ClipboardHeights.Single());
+        Assert.Equal(20, _host.Clipboard[0].Width);
+    }
+
+    [Fact]
+    public void Log_WithoutATail_SaysTailZero()
+    {
+        StartCapture();
+        _c.Wheel();
+        _host.Scroll += 60;
+        _host.Pause();
+        _c.LeftUp();
+        Assert.Contains("stitched 2 kept + tail 0 into 20x160 physical", _log.Single(l => l.StartsWith("Copied to clipboard:")));
+    }
+
     // ---- bursts ----
 
     [Fact]
@@ -263,8 +381,8 @@ public class CaptureControllerTests
         _c.Wheel(); _c.Wheel(); _c.Wheel();
         Assert.Single(_host.Grabs);               // frame 1 only: still scrolling
         Assert.Equal(0, _c.BurstCount);
-        Assert.Single(_host.Live);                // each wheel step restarted the pause timer
-        Assert.Equal(111, _host.Live.Single().DelayMs);
+        Assert.Equal(2, _host.Live.Count());      // the sample timer and the pause timer; each wheel step restarted the pause
+        Assert.Equal(111, _host.BurstTimer.DelayMs);
 
         _host.Scroll = 70;
         _host.Pause();
@@ -280,7 +398,7 @@ public class CaptureControllerTests
         var c = new CaptureController(host, new CaptureOptions(BurstPauseMs: 5));
         c.HotkeyDown(); c.LeftDown(0, 0); c.Move(20, 100);
         c.Wheel();
-        Assert.Equal(5, host.Live.Single().DelayMs);
+        Assert.Contains(host.Live, t => t.DelayMs == 5);
     }
 
     [Fact]
@@ -535,7 +653,7 @@ public class CaptureControllerTests
     {
         StartCapture();
         _c.Wheel();
-        var timer = _host.Live.Single();
+        var timer = _host.BurstTimer;
         var action = timer.Action!;
         _c.HotkeyUp();
         action();                       // a timer that was already queued
@@ -607,7 +725,7 @@ public class BlackFrameWarningTests
 
         host.Black = true;
         host.Fire();
-        Assert.Contains(log, l => l.Contains("WARNING: burst 1 is black"));
+        Assert.Contains(log, l => l.Contains("WARNING: burst 1 sample 1 is black"));
     }
 
     [Fact]

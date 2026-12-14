@@ -31,12 +31,14 @@ public interface ICaptureHost
 }
 
 /// <summary>Timing and limits of a capture. Pause values are injectable so tests do not wait.</summary>
-/// <param name="BurstPauseMs">Pause with no wheel events that ends a scroll burst; the frame is taken then. Requires verification in live test.</param>
-/// <param name="DragEndPauseMs">Pointer standing still this long while drawing the rectangle ends the drag and takes frame 1. Requires verification in live test.</param>
+/// <param name="BurstPauseMs">Pause with no wheel events that ends a scroll burst; the last sample is taken then. Requires verification in live test.</param>
+/// <param name="SampleIntervalMs">Interval between samples of the rectangle while the wheel moves (default 100). Requires verification in live test.</param>
 /// <param name="BurstLimit">Scroll bursts after frame 1. Fixed at 5 for now.</param>
-/// <param name="MinNewFraction">Share of a screen a frame must add to be kept.</param>
+/// <param name="MinNewFraction">Share of a screen a sample must add to be kept.</param>
+/// <param name="MemoryCapScreens">The stitched buffer holds at most this many selection heights; reaching it ends the capture like the burst limit.</param>
 public sealed record CaptureOptions(
     int BurstPauseMs = 350,
-    int DragEndPauseMs = 600,
+    int SampleIntervalMs = 100,
     int BurstLimit = 5,
-    double MinNewFraction = ScrollShot.Core.Stitching.FrameStitcher.DefaultMinNewFraction);
+    double MinNewFraction = ScrollShot.Core.Stitching.FrameStitcher.DefaultMinNewFraction,
+    int MemoryCapScreens = ScrollShot.Core.Stitching.FrameStitcher.DefaultCapScreens);
