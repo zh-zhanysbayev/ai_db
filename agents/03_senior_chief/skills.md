@@ -13,7 +13,7 @@
 
 ## Orchestration (senior mode)
 - Lead the loop with Claude Code on complex projects.
-- Assign cycles to the mid builder and mid guard, and review their output.
+- Involve the mid builder and mid guard in architecture and execution. Both keep reviewing each report.
 - Read each `outbox_task` report and decide the next step.
 
 ## Engineering hygiene

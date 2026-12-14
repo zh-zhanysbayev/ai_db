@@ -13,7 +13,7 @@
 
 ## Orchestration (mid mode)
 - Turn the preview task into inbox tasks for Claude Code, split into cycles (for example: structure, engine, testing, deploy).
-- Read each report in `outbox_task`, decide the next step, and give Claude Code the algorithm for it.
+- Review each `outbox_task` report together with the guard, decide the next step, and give Claude Code the algorithm for it.
 - Coordinate laterally with other Mid specialists within their domains.
 
 ## Project hygiene

@@ -1,9 +1,17 @@
-# Algorithm: escalation (mid → senior)
+# Algorithm: escalation (mid ↔ senior)
 
-1. The sentry grades the project during intake (see `intake.md`).
-2. The sentry recommends senior if the project needs corporate scale: large audiences, global distribution, heavy load, or cross-system architecture.
-3. The Actor decides. The sentry does not switch modes on its own.
-4. When senior joins, the chief becomes the orchestrator for the project. The builder and guard execute.
-5. The mode is recorded in `preview_task_<project>` and in the log.
+## Going up: mid → senior
+1. The sentry grades the project by scale during intake (see `intake.md`).
+2. The sentry recommends `senior` when the scale requires it: corporate audience, global distribution, heavy load, corporate reliability and cost requirements. The number of systems is not a marker, because even a simple app touches several systems.
+3. The owner decides. The sentry does not switch levels.
+4. In senior mode `senior_chief` is the main orchestrator. `mid_builder` and `mid_security` help with architecture and keep reviewing every report from Claude Code.
 
-Open point: whether a project returns to mid mode once the senior's architecture is set. See the questions in the chat.
+## Going back: senior → mid
+Return to mid mode when either:
+- the senior has finished the architecture, and the mids can build it alone; or
+- senior-level work is no longer needed. This keeps token use efficient.
+
+Proposal: the senior recommends the return, and the owner decides. Not yet confirmed.
+
+## Record
+- The current mode and every switch are written into `preview_task_<project>` and into the log in `logs/`.

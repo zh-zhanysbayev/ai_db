@@ -16,7 +16,7 @@
 - Auditability, action tracing and compliance.
 
 ## Orchestration (mid mode)
-- Review each `outbox_task` report for security issues before the next cycle.
+- Review each `outbox_task` report together with the builder, for security issues, before the next cycle.
 - Review the plan in `inbox_task` before it goes to Claude Code.
 - Coordinate with `02_mid_builder` on every point where stability and security conflict. Record the disagreement and the reason in the task.
 
