@@ -22,6 +22,13 @@ internal sealed class OverlayManager : IDisposable
     /// <summary>True when every overlay window is confirmed excluded from capture (vacuously true before the first show).</summary>
     public bool AllExcluded => !_exclude || _windows.All(w => w.Excluded);
 
+    /// <summary>Windows of the current camera-mode session (empty when camera mode is off). For tests.</summary>
+    internal IReadOnlyList<OverlayWindow> Windows => _windows;
+
+    /// <summary>
+    /// Camera mode on: windows are created fresh for the session. Camera mode off: they are closed.
+    /// Windows are never reused across sessions.
+    /// </summary>
     public void Show(OverlayState state)
     {
         if (!state.Dim && state.Selection is null && !state.LimitReached)
@@ -30,18 +37,11 @@ internal sealed class OverlayManager : IDisposable
             return;
         }
         EnsureWindows();
-        foreach (var w in _windows)
-        {
-            w.SetState(state);
-            if (!w.IsVisible) w.Show();
-        }
+        foreach (var w in _windows) w.Present(state);
     }
 
-    public void Hide()
-    {
-        foreach (var w in _windows)
-            if (w.IsVisible) w.Hide();
-    }
+    /// <summary>Camera mode off: closes and forgets every overlay window.</summary>
+    public void Hide() => CloseWindows();
 
     private void EnsureWindows()
     {
@@ -59,6 +59,7 @@ internal sealed class OverlayManager : IDisposable
     {
         foreach (var w in _windows) w.Close();
         _windows.Clear();
+        _signature = "";
     }
 
     public void Dispose() => CloseWindows();

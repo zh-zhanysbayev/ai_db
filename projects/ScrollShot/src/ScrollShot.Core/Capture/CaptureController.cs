@@ -26,6 +26,9 @@ public sealed class CaptureController
     /// <summary>Rectangles smaller than this (either side, in pixels) are treated as an accidental click; no frames are taken.</summary>
     public const int MinAreaSize = 8;
 
+    /// <summary>A grabbed frame with a mean below this per channel is logged as black.</summary>
+    public const double BlackMeanThreshold = 2.0;
+
     private readonly ICaptureHost _host;
     private readonly CaptureOptions _options;
     private readonly FrameStitcher _stitcher;
@@ -165,6 +168,7 @@ public sealed class CaptureController
             Log?.Invoke("Frame 1 grab failed");
             return false;
         }
+        WarnIfBlack(frame, "frame 1");
         _stitcher.Add(frame);
         _frame1Taken = true;
         Log?.Invoke($"Frame 1 captured ({frame.Width}x{frame.Height})");
@@ -182,6 +186,7 @@ public sealed class CaptureController
             Log?.Invoke("Burst frame grab failed");
         else
         {
+            WarnIfBlack(frame, $"burst {BurstCount + 1}");
             var outcome = _stitcher.Add(frame);
             Log?.Invoke($"Burst {BurstCount + 1}/{_options.BurstLimit}: {outcome}");
         }
@@ -204,6 +209,14 @@ public sealed class CaptureController
             return;
         }
         if (Phase == CapturePhase.Draining) CopyAndEnd();
+    }
+
+    /// <summary>A black frame means the grab failed quietly (or an overlay was captured). Logs the mean only, never pixels.</summary>
+    private void WarnIfBlack(Frame frame, string which)
+    {
+        var mean = frame.MeanChannel();
+        if (mean < BlackMeanThreshold)
+            Log?.Invoke($"WARNING: {which} is black (mean {mean:F2} per channel, {frame.Width}x{frame.Height})");
     }
 
     private void CopyAndEnd()

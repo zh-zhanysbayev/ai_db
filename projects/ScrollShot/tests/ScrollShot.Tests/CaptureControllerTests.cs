@@ -535,3 +535,56 @@ public class CaptureControllerTests
         private sealed class Handle : IDisposable { public void Dispose() { } }
     }
 }
+
+public class BlackFrameWarningTests
+{
+    private sealed class BlackHost : ICaptureHost
+    {
+        public bool Black { get; set; }
+        public void ShowOverlay(OverlayState state) { }
+        public Frame? Grab(ScreenRect area) => Black
+            ? new Frame(20, area.Height, new byte[20 * area.Height * 4])
+            : TestScene.Render(0, area.Height);
+        public IDisposable StartTimer(int delayMs, Action action) { _action = action; return new H(); }
+        public bool CopyToClipboard(Frame image) => true;
+        public void Notify(string text) { }
+        private Action? _action;
+        public void Fire() => _action!();
+        private sealed class H : IDisposable { public void Dispose() { } }
+    }
+
+    [Fact]
+    public void BlackFrames_AreLogged_WithTheirIndex_AndNormalFramesAreNot()
+    {
+        var host = new BlackHost();
+        var c = new CaptureController(host);
+        var log = new List<string>();
+        c.Log += log.Add;
+        c.HotkeyDown(); c.LeftDown(0, 0); c.Move(20, 100);
+        c.Wheel();
+        Assert.DoesNotContain(log, l => l.Contains("black"));
+
+        host.Black = true;
+        host.Fire();
+        Assert.Contains(log, l => l.Contains("WARNING: burst 1 is black"));
+    }
+
+    [Fact]
+    public void BlackFrame1_IsLogged()
+    {
+        var host = new BlackHost { Black = true };
+        var c = new CaptureController(host);
+        var log = new List<string>();
+        c.Log += log.Add;
+        c.HotkeyDown(); c.LeftDown(0, 0); c.Move(20, 100);
+        c.Wheel();
+        Assert.Contains(log, l => l.Contains("WARNING: frame 1 is black"));
+    }
+
+    [Fact]
+    public void MeanChannel_SeparatesBlackFromContent()
+    {
+        Assert.True(new Frame(4, 4, new byte[64]).MeanChannel() < CaptureController.BlackMeanThreshold);
+        Assert.True(TestScene.Render(0, 50).MeanChannel() > CaptureController.BlackMeanThreshold);
+    }
+}

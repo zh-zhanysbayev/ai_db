@@ -19,6 +19,19 @@ public sealed class Frame
         Pixels = pixels;
     }
 
+    /// <summary>Mean of the B, G and R channels (0-255), sampled on a coarse grid. Used to spot black (failed) grabs.</summary>
+    public double MeanChannel()
+    {
+        if (IsCleared) return 0;
+        long sum = 0, count = 0;
+        for (var i = 0; i + 2 < Pixels.Length; i += 4 * 7) // every 7th pixel
+        {
+            sum += Pixels[i] + Pixels[i + 1] + Pixels[i + 2];
+            count += 3;
+        }
+        return count == 0 ? 0 : (double)sum / count;
+    }
+
     public bool IsCleared => Pixels.Length == 0;
 
     public void Clear()

@@ -61,19 +61,66 @@ internal sealed class OverlayWindow : Window
         Content = canvas;
     }
 
+    private const long RequiredStyles = NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
+
+    /// <summary>Window handle, or zero before the window has been shown.</summary>
+    public IntPtr Handle => new WindowInteropHelper(this).Handle;
+
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        var hwnd = new WindowInteropHelper(this).Handle;
-        NativeMethods.AddExtendedStyle(hwnd, NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE);
+        var hwnd = Handle;
         EnablePerPixelAlpha(hwnd);
-        ApplyBounds(hwnd);
+        ApplyProtection(hwnd);
+    }
 
-        if (_exclude)
+    /// <summary>
+    /// Click-through styles, exact bounds and capture exclusion. Idempotent: safe to call as often as wanted.
+    /// Called when the window is created and on every show, so a style or affinity that was lost is put back.
+    /// </summary>
+    private void ApplyProtection(IntPtr hwnd)
+    {
+        NativeMethods.AddExtendedStyle(hwnd, RequiredStyles);
+        ApplyBounds(hwnd);
+        if (!_exclude) return;
+        Excluded = NativeMethods.SetWindowDisplayAffinity(hwnd, NativeMethods.WDA_EXCLUDEFROMCAPTURE);
+        if (!Excluded)
+            AppLog.Write($"SetWindowDisplayAffinity failed (error {System.Runtime.InteropServices.Marshal.GetLastWin32Error()}); overlay is NOT excluded from capture");
+    }
+
+    /// <summary>What the window really has right now, read back from Windows.</summary>
+    public OverlayDiagnostics ReadDiagnostics()
+    {
+        var hwnd = Handle;
+        if (hwnd == IntPtr.Zero) return new OverlayDiagnostics(false, false, false, 0, default);
+        var style = NativeMethods.GetExtendedStyle(hwnd);
+        NativeMethods.GetWindowDisplayAffinity(hwnd, out var affinity);
+        var rect = NativeMethods.GetWindowRect(hwnd, out var r) ? new ScreenRect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top) : default;
+        return new OverlayDiagnostics(
+            (style & NativeMethods.WS_EX_TRANSPARENT) != 0, (style & NativeMethods.WS_EX_NOACTIVATE) != 0,
+            (style & NativeMethods.WS_EX_TOOLWINDOW) != 0, affinity, rect);
+    }
+
+    /// <summary>
+    /// Shows the window (if hidden), re-applies the protection, and logs what Windows reports. Styles are checked on every call;
+    /// the log line is written when the window becomes visible, or when something had to be repaired.
+    /// </summary>
+    public void Present(OverlayState state)
+    {
+        var becameVisible = !IsVisible;
+        SetState(state);
+        if (becameVisible) Show();
+
+        var before = ReadDiagnostics();
+        var intact = before.Transparent && before.NoActivate && before.ToolWindow && (!_exclude || before.Affinity == NativeMethods.WDA_EXCLUDEFROMCAPTURE);
+        if (!intact || becameVisible) ApplyProtection(Handle);
+
+        if (becameVisible || !intact)
         {
-            Excluded = NativeMethods.SetWindowDisplayAffinity(hwnd, NativeMethods.WDA_EXCLUDEFROMCAPTURE);
-            if (!Excluded)
-                AppLog.Write($"SetWindowDisplayAffinity failed (error {System.Runtime.InteropServices.Marshal.GetLastWin32Error()}); overlay is NOT excluded from capture");
+            var d = ReadDiagnostics();
+            AppLog.Write($"Overlay {(becameVisible ? "shown" : "REPAIRED (style or affinity was lost)")}: monitor {_bounds.X},{_bounds.Y} {_bounds.Width}x{_bounds.Height}; " +
+                         $"window {d.Rect.X},{d.Rect.Y} {d.Rect.Width}x{d.Rect.Height}; WS_EX_TRANSPARENT={d.Transparent} WS_EX_NOACTIVATE={d.NoActivate} " +
+                         $"WS_EX_TOOLWINDOW={d.ToolWindow}; display affinity=0x{d.Affinity:X}");
         }
     }
 
@@ -151,3 +198,6 @@ internal sealed class OverlayWindow : Window
         return b;
     }
 }
+
+/// <summary>Window state read back from Windows, for the log and for tests.</summary>
+internal readonly record struct OverlayDiagnostics(bool Transparent, bool NoActivate, bool ToolWindow, uint Affinity, ScreenRect Rect);
