@@ -1,0 +1,79 @@
+{
+  "version": 3,
+  "protocol": "COMPUTATIONAL CAMERA",
+  "stage": "beta",
+  "transport": "chat",
+  "provider_policy": {
+    "beta": "claude",
+    "alpha": "configurable"
+  },
+  "language_policy": {
+    "sentry_normalizes_for_agents": true,
+    "internal_loop_language": "en",
+    "owner_language": "ru",
+    "final_review_language": "ru"
+  },
+  "preprocessing": {
+    "mode": "default",
+    "allow_manual_override": true,
+    "strip_filler_on_android": true,
+    "require_manual_review_before_dispatch": true,
+    "atomic_inbox_write": true,
+    "archive_previous_inbox_task": true,
+    "redact_secrets_and_pii_in_prompts": true
+  },
+  "loop_guard": {
+    "enabled": true,
+    "max_iterations": 6,
+    "max_useless_attempts": 3,
+    "max_status_transitions_per_iteration": 6,
+    "halt_stage": "halted_loop",
+    "allow_owner_override": true
+  },
+  "logging": {
+    "enabled": true,
+    "log_dir": "logs",
+    "audit_file": "logs/bureau_audit.jsonl",
+    "intermediate_dir": "logs/intermediate",
+    "final_dir": "logs/final",
+    "trace_chain": ["preview_task", "inbox_task", "outbox_task", "review_task"]
+  },
+  "levels": {
+    "sentry_checkpoint": {
+      "enabled": true,
+      "role_id": "sentry_checkpoint",
+      "folder": "agents/01_sentry_checkpoint",
+      "level": 1,
+      "model": "haiku",
+      "reasoning_effort": "high",
+      "allow_manual_override": true
+    },
+    "mid_builder": {
+      "enabled": true,
+      "role_id": "mid_builder",
+      "folder": "agents/02_mid_builder",
+      "level": 2,
+      "model": "sonnet",
+      "reasoning_effort": "high",
+      "allow_manual_override": true
+    },
+    "mid_security": {
+      "enabled": true,
+      "role_id": "mid_security",
+      "folder": "agents/02_mid_security",
+      "level": 2,
+      "model": "sonnet",
+      "reasoning_effort": "high",
+      "allow_manual_override": true
+    },
+    "senior_chief": {
+      "enabled": true,
+      "role_id": "senior_chief",
+      "folder": "agents/03_senior_chief",
+      "level": 3,
+      "model": "opus",
+      "reasoning_effort": "high",
+      "allow_manual_override": true
+    }
+  }
+}
