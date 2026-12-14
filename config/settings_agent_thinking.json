@@ -24,8 +24,8 @@
   },
   "loop_guard": {
     "enabled": true,
-    "max_iterations_per_cycle": 2,
-    "max_useless_attempts": 3,
+    "max_iterations_per_cycle": 6,
+    "max_useless_attempts": 2,
     "max_status_transitions_per_iteration": 6,
     "halt_stage": "halted_loop",
     "allow_owner_override": true
