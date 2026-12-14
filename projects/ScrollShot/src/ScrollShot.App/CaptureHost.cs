@@ -22,6 +22,8 @@ internal sealed class CaptureHost : ICaptureHost, IDisposable
 
     public bool OverlaysExcluded => _overlays.AllExcluded;
 
+    public bool IsOverlay(IntPtr hwnd) => _overlays.IsOverlay(hwnd);
+
     public void ShowOverlay(OverlayState state) => _overlays.Show(state);
 
     public Frame? Grab(ScreenRect area) => ScreenGrabber.Grab(area);

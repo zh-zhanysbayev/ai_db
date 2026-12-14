@@ -25,6 +25,9 @@ internal sealed class OverlayManager : IDisposable
     /// <summary>Windows of the current camera-mode session (empty when camera mode is off). For tests.</summary>
     internal IReadOnlyList<OverlayWindow> Windows => _windows;
 
+    /// <summary>True when the handle is one of the overlay windows of the current session.</summary>
+    public bool IsOverlay(IntPtr hwnd) => hwnd != IntPtr.Zero && _windows.Any(w => w.Handle == hwnd);
+
     /// <summary>
     /// Camera mode on: windows are created fresh for the session. Camera mode off: they are closed.
     /// Windows are never reused across sessions.

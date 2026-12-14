@@ -36,7 +36,7 @@ public partial class App : System.Windows.Application
         _host = new CaptureHost(new OverlayManager(), text => Notify(text, ToolTipIcon.Info));
         _controller = new CaptureController(_host, new CaptureOptions(settings.BurstPauseMs, settings.DragEndPauseMs));
         _controller.Log += AppLog.Write;
-        _mouse = new MouseHook(_controller);
+        _mouse = new MouseHook(_controller, hwnd => _host!.IsOverlay(hwnd));
 
         // F9 is a held key: RegisterHotKey reports the press, polling detects the release (no keyboard hook needed).
         _holdTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(15) };
