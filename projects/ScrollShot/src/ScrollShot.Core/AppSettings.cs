@@ -5,9 +5,16 @@ namespace ScrollShot.Core;
 /// <summary>User settings stored as JSON. The hotkey is never hardcoded in the app; this default only seeds a missing file.</summary>
 public sealed class AppSettings
 {
-    public const string DefaultHotkey = "Ctrl+Shift+S";
+    public const string DefaultHotkey = "F9";
+    public const int DefaultFrameSettleDelayMs = 200;
 
     public string Hotkey { get; set; } = DefaultHotkey;
+
+    /// <summary>
+    /// Pause between a wheel step and the grab of its frame, so smooth scrolling can finish.
+    /// Requires verification on real apps (browsers animate scrolling for ~100-300 ms).
+    /// </summary>
+    public int FrameSettleDelayMs { get; set; } = DefaultFrameSettleDelayMs;
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 

@@ -1,0 +1,65 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows.Forms;
+using ScrollShot.Core.Capture;
+
+namespace ScrollShot.App;
+
+/// <summary>Owns one <see cref="OverlayWindow"/> per monitor and shows the controller's <see cref="OverlayState"/> on them.</summary>
+internal sealed class OverlayManager : IDisposable
+{
+    /// <summary>Capture exclusion exists from Windows 10 version 2004 (build 19041).</summary>
+    public static bool IsExclusionSupported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041);
+
+    private readonly bool _exclude;
+    private readonly List<OverlayWindow> _windows = new();
+    private string _signature = "";
+
+    /// <param name="excludeFromCapture">Always true in the app. The test turns it off to prove the test can see an overlay.</param>
+    public OverlayManager(bool excludeFromCapture = true) => _exclude = excludeFromCapture;
+
+    /// <summary>True when every overlay window is confirmed excluded from capture (vacuously true before the first show).</summary>
+    public bool AllExcluded => !_exclude || _windows.All(w => w.Excluded);
+
+    public void Show(OverlayState state)
+    {
+        if (!state.Dim && state.Selection is null && !state.LimitReached)
+        {
+            Hide();
+            return;
+        }
+        EnsureWindows();
+        foreach (var w in _windows)
+        {
+            w.SetState(state);
+            if (!w.IsVisible) w.Show();
+        }
+    }
+
+    public void Hide()
+    {
+        foreach (var w in _windows)
+            if (w.IsVisible) w.Hide();
+    }
+
+    private void EnsureWindows()
+    {
+        var screens = Screen.AllScreens;
+        var signature = string.Join("|", screens.Select(s => s.Bounds));
+        if (signature == _signature && _windows.Count > 0) return;
+
+        CloseWindows();
+        foreach (var s in screens)
+            _windows.Add(new OverlayWindow(new ScreenRect(s.Bounds.X, s.Bounds.Y, s.Bounds.Width, s.Bounds.Height), _exclude));
+        _signature = signature;
+    }
+
+    private void CloseWindows()
+    {
+        foreach (var w in _windows) w.Close();
+        _windows.Clear();
+    }
+
+    public void Dispose() => CloseWindows();
+}

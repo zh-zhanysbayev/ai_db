@@ -10,9 +10,18 @@ public enum HotkeyModifiers : uint
     Win = 0x8,
 }
 
-/// <summary>A global hotkey combo such as "Ctrl+Shift+S". Parsed from the settings file.</summary>
+/// <summary>
+/// A global hotkey such as "F9" (single key, the default) or "Alt+F12" (modifier combo). Parsed from the settings file.
+/// A single key without modifiers is accepted only for function keys F1-F24: a bare letter or digit as a global
+/// hotkey would break normal typing.
+/// </summary>
 public sealed record HotkeyCombo(HotkeyModifiers Modifiers, uint VirtualKey)
 {
+    private const uint VkF1 = 0x70;
+    private const uint VkF24 = 0x87;
+
+    public static bool IsFunctionKey(uint vk) => vk is >= VkF1 and <= VkF24;
+
     public static bool TryParse(string? text, out HotkeyCombo combo)
     {
         combo = new HotkeyCombo(HotkeyModifiers.None, 0);
@@ -33,7 +42,8 @@ public sealed record HotkeyCombo(HotkeyModifiers Modifiers, uint VirtualKey)
                     break;
             }
         }
-        if (vk == 0 || mods == HotkeyModifiers.None) return false;
+        if (vk == 0) return false;
+        if (mods == HotkeyModifiers.None && !IsFunctionKey(vk)) return false;
         combo = new HotkeyCombo(mods, vk);
         return true;
     }
@@ -49,7 +59,7 @@ public sealed record HotkeyCombo(HotkeyModifiers Modifiers, uint VirtualKey)
         }
         if (name.Length is 2 or 3 && (name[0] is 'F' or 'f') && int.TryParse(name.AsSpan(1), out var n) && n is >= 1 and <= 24)
         {
-            vk = (uint)(0x70 + n - 1); // VK_F1 = 0x70
+            vk = VkF1 + (uint)(n - 1);
             return true;
         }
         return false;
@@ -62,7 +72,7 @@ public sealed record HotkeyCombo(HotkeyModifiers Modifiers, uint VirtualKey)
         if (Modifiers.HasFlag(HotkeyModifiers.Alt)) parts.Add("Alt");
         if (Modifiers.HasFlag(HotkeyModifiers.Shift)) parts.Add("Shift");
         if (Modifiers.HasFlag(HotkeyModifiers.Win)) parts.Add("Win");
-        parts.Add(VirtualKey is >= 0x70 and <= 0x87 ? $"F{VirtualKey - 0x70 + 1}" : ((char)VirtualKey).ToString());
+        parts.Add(IsFunctionKey(VirtualKey) ? $"F{VirtualKey - VkF1 + 1}" : ((char)VirtualKey).ToString());
         return string.Join("+", parts);
     }
 }
