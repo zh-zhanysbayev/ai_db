@@ -1,6 +1,6 @@
 # inbox_task_ScrollShot
 
-Status: updated 2026-12-15; cycle 3 ready for dispatch
+Status: updated 2026-12-15; cycle 5 (fix round) ready for dispatch
 Project: ScrollShot
 Spec: `tasks/preview_task_ScrollShot.md` (read items 3–11 and the Modes section)
 Location: `projects/ScrollShot/` (inside ai_db)
@@ -75,6 +75,30 @@ Steps:
 3. Replace the "Settings opens settings.json" tray action with the window.
 
 Acceptance: settings save and reload; the new hotkey takes effect after restart.
+
+## Cycle 5: fix round (overlay blocks wheel; black captures after first use)
+Base: `scrollshot/cycle-4` (contains cycle 3 and cycle 4). Work branch: `scrollshot/cycle-5`. Read the task files from `main` (`git show origin/main:tasks/...`).
+Reason: owner's live test on cycle 3 build (log 01:01–01:03, 2026-12-15). Symptoms:
+- With camera mode on (F9 held), the mouse wheel does not scroll the page in Firefox (maximized window). Scrolling works again after F9 is released. Wheel events do reach the hook: bursts are counted, but every burst is `NoNewContent`.
+- The first capture after starting the app is correct. Every later capture in the same run is completely black, so the stitched result is black and bursts see identical frames.
+- No `Screen grab failed` or `SetWindowDisplayAffinity failed` lines in the log for these runs.
+Suspected cause (requires verification): `OverlayManager` reuses the same `OverlayWindow` instances across capture sessions (`Hide()` / `Show()`). `WS_EX_TRANSPARENT` and `SetWindowDisplayAffinity` are set only once, in `OnSourceInitialized`. After the first use, one of these may be lost, so the wheel is blocked and the overlay is captured.
+
+Steps:
+1. Diagnostics first. On every `Show()` of an overlay window, log: whether `WS_EX_TRANSPARENT`, `WS_EX_NOACTIVATE` and `WS_EX_TOOLWINDOW` are set (`GetWindowLongPtr`), the value from `GetWindowDisplayAffinity`, and the window bounds. In `ScreenGrabber` or `CaptureController`, log a warning when a grabbed frame is all zero or near-black (e.g. mean below 2 per channel), with the frame index. Do not write frames to disk.
+2. Fresh overlay windows per camera-mode session. Create the overlay windows when camera mode turns on and close them when it turns off. Do not reuse windows across sessions.
+3. Re-apply the extended styles and `WDA_EXCLUDEFROMCAPTURE` on every show, not only in `OnSourceInitialized`. Keep it idempotent.
+4. Wheel passthrough. Check in the live test that the page scrolls with camera mode on (step 3 alone may fix it). If it still does not, the hook forwards the wheel itself: when the window under the cursor is an overlay, find the first non-overlay window under the cursor (`WindowFromPoint` with the overlay windows skipped, or `EnumWindows` in Z-order) and post `WM_MOUSEWHEEL` with the same `wParam` and `lParam` to it. The hook still does not consume the original wheel event. Document which path was taken in the outbox.
+5. Keep the cycle 3 logic unchanged: frame 1, bursts, limit, copy, F9 interrupt. Do not change the settings window (cycle 4).
+
+Acceptance:
+- Build 0 warnings; `dotnet test` passes (all existing tests, plus a test that the per-session window setup applies the extended styles and the exclusion each time, if it can run without a real display).
+- Owner's live test on Firefox (maximized window): with F9 held, the wheel scrolls the page; the first capture and every later capture in the same app run show page content (not black); the stitched result pastes into a document.
+- Log contains the per-show diagnostic lines (step 1).
+
+Design decisions for review (requires verification in the live test):
+- Whether re-applying styles is enough (step 3) or the hook must forward the wheel (step 4).
+- Whether the per-session window creation adds visible delay when camera mode turns on.
 
 ## Guard notes (proposed, for review on cycle 1)
 - Screenshots may contain passwords or personal data. Keep frames in memory only. Do not write them to disk. Clear them after the clipboard copy or after an interrupt.
