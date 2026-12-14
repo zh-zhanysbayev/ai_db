@@ -2,7 +2,7 @@
 
 Project: ScrollShot
 Cycle: 5 (fix round: overlay blocks wheel; black captures after first use)
-Status: **success on build and automated tests; step 5 requires the owner's live test (Firefox maximized, Explorer folder)**
+Status: **success on build and automated tests; steps 5 and 6 require the owner's live tests. Step 6 (diagnostic split) added after the step 5 live result.**
 Branch: `scrollshot/cycle-5` (pushed to origin, not merged into `main`). Base: `scrollshot/cycle-4` at `a0252b3`.
 Commit: head of `scrollshot/cycle-5`.
 Task files were read from `origin/main` (`aecc3ca`).
@@ -11,7 +11,26 @@ Task files were read from `origin/main` (`aecc3ca`).
 **Step 5 (SendMessageTimeout to the deepest child, from a worker thread).** History: steps 1-3 fixed the black captures but not the wheel. Step 4 (PostMessage to the top-level window) was implemented after the first failed live test; in the second live test screenshots worked but the target ignored the posted message (Firefox `MozillaWindowClass`, Explorer `CabinetWClass`; log `post ok`, every burst `NoNewContent`). Step 5 replaces the PostMessage in step 4; the step 4 routing (which window is below the overlay) is kept.
 If step 5 fails too, the inbox says the next move is a different visual signal for camera mode. That is a spec change and needs the owner's approval; I did not start it.
 
-## What was done
+## Step 6 (this round): diagnostic split
+Only step 6 was implemented. Normal behaviour is unchanged (both keys are off by default).
+- `settings.json` has two new keys, both `false` by default (`AppSettings.DiagnosticNoOverlay`, `DiagnosticNoForward`). They are not in the settings window. Saving from the settings window keeps their current values (it would otherwise have wiped them).
+- `"DiagnosticNoOverlay": true`: camera mode runs (hook, LMB, frames) but `OverlayManager` creates and shows no window.
+- `"DiagnosticNoForward": true`: the hook does not forward the wheel (no queue, no worker call). The wheel event is still not consumed.
+- Startup log: `Diagnostic keys: none (normal run)` or `Diagnostic keys ON: <names> (this is NOT a normal run)`.
+- Changes need an app restart (settings are read at startup).
+- Owner's observation recorded, not designed around: with LMB held the page also freezes inside the rectangle (no scroll).
+
+## Owner test
+Set one key at a time in `%APPDATA%\ScrollShot\settings.json`, restart ScrollShot, check the first log line says which key is on. Hold F9, **no LMB**, scroll the wheel over Firefox (and an Explorer folder).
+1. `"DiagnosticNoOverlay": true` (no overlay window at all): does the page scroll?
+   - **Scrolls:** the overlay window is the blocker (the hook and the mode are fine). Next: change how the overlay is shown (a different visual signal) or make it truly invisible to wheel routing.
+   - **Does not scroll:** the overlay is not the (only) blocker; the hook or the mode itself blocks the wheel. Next: look at the hook (for example the hook slows the wheel delivery, or the mode changes focus).
+2. `"DiagnosticNoForward": true` (overlay shown, wheel not forwarded): does the page scroll?
+   - **Scrolls:** the hook alone does not block, and my forwarding was not needed or it was making things worse (check for double scroll in the log). The overlay then does not block this wheel route.
+   - **Does not scroll:** consistent with the overlay or the mode blocking; compare with test 1. Both tests failing points at the hook or the mode, not the overlay.
+Turn the key back to `false` (or remove it) after each test.
+
+## What was done (steps 1-5)
 1. **Diagnostics (first).**
    - Every time an overlay window becomes visible, the log gets one line: monitor rectangle, real window rectangle, `WS_EX_TRANSPARENT`, `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW` (read with `GetWindowLongPtr`), and the value from `GetWindowDisplayAffinity`. Example: `Overlay shown: monitor 0,0 1920x1080; window 0,0 1920x1080; WS_EX_TRANSPARENT=True ... display affinity=0x11`.
    - Not on every state update: that would write a line per mouse move. Instead the styles and affinity are read back on every update, and a line `Overlay REPAIRED (style or affinity was lost)` is written if anything had been lost.
@@ -39,7 +58,10 @@ If step 5 fails too, the inbox says the next move is a different visual signal f
 - New tests (pure logic, no display): `DeepestChildTests` (walks to the deepest child, no child, child equals parent, cycle, the screen point reaches every level); `WheelRoutingTests` from step 4 still pass.
 - Not tested automatically: the real `SendMessageTimeout` into Firefox or Explorer. I did not open applications, move the mouse, press keys, use the screen or start ScrollShot.
 
-## Process check (before reporting)
+## Process check (before reporting, step 6 round)
+Build: 0 warnings, 0 errors. Tests: **122 passed, 0 failed, 4 skipped** (desktop tests off; 4 new tests for the diagnostic keys and the suppressed overlay manager, which needs no display). No `testhost` is running. **A `ScrollShot.App.exe` (PID 2416) is running; I did not start it and did not stop it** (it is presumably your own instance, and it runs the old build until restarted).
+
+## Process check (previous round)
 `tasklist` / process list: **no `testhost` and no `ScrollShot` process is running.** Three `dotnet.exe` processes remain: two MSBuild node processes and the Roslyn compiler server (`VBCSCompiler`), left by my builds; they are idle build servers and exit on their own. I left them because killing them is not needed for the check.
 
 ## Requires verification (live test)

@@ -44,6 +44,24 @@ public sealed class AppSettings
         return errors;
     }
 
+    /// <summary>
+    /// Diagnostic only, off by default, not in the settings window. Camera mode runs (hook, LMB, frames) but no overlay window is shown.
+    /// Tests whether the overlay blocks the wheel.
+    /// </summary>
+    public bool DiagnosticNoOverlay { get; set; }
+
+    /// <summary>Diagnostic only, off by default, not in the settings window. The wheel is not forwarded. Tests whether the hook alone blocks the wheel.</summary>
+    public bool DiagnosticNoForward { get; set; }
+
+    /// <summary>Names of the diagnostic keys that are on, for the startup log. Empty in a normal run.</summary>
+    public IReadOnlyList<string> ActiveDiagnostics()
+    {
+        var on = new List<string>();
+        if (DiagnosticNoOverlay) on.Add(nameof(DiagnosticNoOverlay));
+        if (DiagnosticNoForward) on.Add(nameof(DiagnosticNoForward));
+        return on;
+    }
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     public static string DefaultPath => Path.Combine(

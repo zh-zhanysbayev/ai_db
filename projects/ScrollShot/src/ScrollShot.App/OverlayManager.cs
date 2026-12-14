@@ -17,7 +17,14 @@ internal sealed class OverlayManager : IDisposable
     private string _signature = "";
 
     /// <param name="excludeFromCapture">Always true in the app. The test turns it off to prove the test can see an overlay.</param>
-    public OverlayManager(bool excludeFromCapture = true) => _exclude = excludeFromCapture;
+    /// <param name="suppressed">Diagnostic (DiagnosticNoOverlay): no overlay window is ever created or shown.</param>
+    public OverlayManager(bool excludeFromCapture = true, bool suppressed = false)
+    {
+        _exclude = excludeFromCapture;
+        _suppressed = suppressed;
+    }
+
+    private readonly bool _suppressed;
 
     /// <summary>True when every overlay window is confirmed excluded from capture (vacuously true before the first show).</summary>
     public bool AllExcluded => !_exclude || _windows.All(w => w.Excluded);
@@ -34,6 +41,7 @@ internal sealed class OverlayManager : IDisposable
     /// </summary>
     public void Show(OverlayState state)
     {
+        if (_suppressed) return;
         if (!state.Dim && state.Selection is null && !state.LimitReached)
         {
             Hide();

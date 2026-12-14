@@ -13,6 +13,7 @@ namespace ScrollShot.App;
 internal sealed class SettingsWindow : Window
 {
     private readonly string _path;
+    private readonly AppSettings _current;
     private readonly TextBox _hotkey = new() { IsReadOnly = false, MinWidth = 120 };
     private readonly TextBox _burstPause = new() { MinWidth = 80 };
     private readonly TextBox _dragPause = new() { MinWidth = 80 };
@@ -21,6 +22,7 @@ internal sealed class SettingsWindow : Window
     public SettingsWindow(string path, AppSettings current)
     {
         _path = path;
+        _current = current;
         Title = "ScrollShot settings";
         SizeToContent = SizeToContent.WidthAndHeight;
         ResizeMode = ResizeMode.NoResize;
@@ -104,7 +106,13 @@ internal sealed class SettingsWindow : Window
 
     private void Save()
     {
-        var candidate = new AppSettings { Hotkey = _hotkey.Text.Trim() };
+        // Diagnostic keys are not editable here, but saving must not wipe them from the file.
+        var candidate = new AppSettings
+        {
+            Hotkey = _hotkey.Text.Trim(),
+            DiagnosticNoOverlay = _current.DiagnosticNoOverlay,
+            DiagnosticNoForward = _current.DiagnosticNoForward,
+        };
         if (!int.TryParse(_burstPause.Text, out var burst) || !int.TryParse(_dragPause.Text, out var drag))
         {
             _error.Text = "Pauses must be whole numbers of milliseconds.";

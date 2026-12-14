@@ -33,10 +33,10 @@ public partial class App : System.Windows.Application
             ContextMenuStrip = BuildMenu(settingsPath),
         };
 
-        _host = new CaptureHost(new OverlayManager(), text => Notify(text, ToolTipIcon.Info));
+        _host = new CaptureHost(new OverlayManager(suppressed: settings.DiagnosticNoOverlay), text => Notify(text, ToolTipIcon.Info));
         _controller = new CaptureController(_host, new CaptureOptions(settings.BurstPauseMs, settings.DragEndPauseMs));
         _controller.Log += AppLog.Write;
-        _mouse = new MouseHook(_controller, hwnd => _host!.IsOverlay(hwnd));
+        _mouse = new MouseHook(_controller, hwnd => _host!.IsOverlay(hwnd), forwardWheel: !settings.DiagnosticNoForward);
 
         // F9 is a held key: RegisterHotKey reports the press, polling detects the release (no keyboard hook needed).
         _holdTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(15) };
@@ -45,6 +45,10 @@ public partial class App : System.Windows.Application
         _hotkey = new GlobalHotkey();
         _hotkey.Pressed += BeginCaptureMode;
         RegisterHotkey(settings);
+        var diagnostics = settings.ActiveDiagnostics();
+        AppLog.Write(diagnostics.Count == 0
+            ? "Diagnostic keys: none (normal run)"
+            : "Diagnostic keys ON: " + string.Join(", ", diagnostics) + " (this is NOT a normal run)");
         AppLog.Write("ScrollShot started");
     }
 

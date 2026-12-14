@@ -21,9 +21,11 @@ internal sealed class MouseHook : IDisposable
 
     private readonly Func<IntPtr, bool> _isOverlay;
     private readonly WheelForwarder _forwarder = new();
+    private readonly bool _forwardWheel; // false only for the DiagnosticNoForward test
 
-    public MouseHook(CaptureController controller, Func<IntPtr, bool> isOverlay)
+    public MouseHook(CaptureController controller, Func<IntPtr, bool> isOverlay, bool forwardWheel = true)
     {
+        _forwardWheel = forwardWheel;
         _controller = controller;
         _isOverlay = isOverlay;
         _proc = HookProc;
@@ -90,7 +92,7 @@ internal sealed class MouseHook : IDisposable
                         break;
                     case NativeMethods.WM_MOUSEWHEEL:
                         _controller.Wheel();
-                        ForwardWheel(data);  // the original is not consumed; this only reaches the page when an overlay swallowed it
+                        if (_forwardWheel) ForwardWheel(data);  // the original is not consumed; this only reaches the page when an overlay swallowed it
                         break;
                 }
             }

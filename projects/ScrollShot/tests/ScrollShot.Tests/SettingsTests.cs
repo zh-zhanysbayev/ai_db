@@ -68,4 +68,56 @@ public class SettingsTests
     [InlineData(350, 3001)]
     public void Validate_RejectsPausesOutOfRange(int burst, int drag) =>
         Assert.NotEmpty(new AppSettings { BurstPauseMs = burst, DragEndPauseMs = drag }.Validate());
+
+    [Fact]
+    public void DiagnosticKeys_AreOffByDefault_AndReportNothing()
+    {
+        var s = new AppSettings();
+        Assert.False(s.DiagnosticNoOverlay);
+        Assert.False(s.DiagnosticNoForward);
+        Assert.Empty(s.ActiveDiagnostics());
+        Assert.Empty(s.Validate());
+    }
+
+    [Fact]
+    public void DiagnosticKeys_AreReadFromTheFile_AndNamedInTheStartupList()
+    {
+        var path = TempPath();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "{ \"Hotkey\": \"F9\", \"DiagnosticNoOverlay\": true }");
+            var s = AppSettings.Load(path);
+            Assert.True(s.DiagnosticNoOverlay);
+            Assert.False(s.DiagnosticNoForward);
+            Assert.Equal(new[] { "DiagnosticNoOverlay" }, s.ActiveDiagnostics());
+
+            File.WriteAllText(path, "{ \"DiagnosticNoOverlay\": true, \"DiagnosticNoForward\": true }");
+            Assert.Equal(new[] { "DiagnosticNoOverlay", "DiagnosticNoForward" }, AppSettings.Load(path).ActiveDiagnostics());
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
+    }
+
+    [Fact]
+    public void FileWithoutDiagnosticKeys_LoadsWithThemOff()
+    {
+        var path = TempPath();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "{ \"Hotkey\": \"F8\" }");
+            Assert.Empty(AppSettings.Load(path).ActiveDiagnostics());
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
+    }
+
+    [Fact]
+    public void SuppressedOverlayManager_NeverCreatesAWindow()
+    {
+        // DiagnosticNoOverlay: no overlay window exists, so no display is needed to prove it.
+        using var m = new ScrollShot.App.OverlayManager(suppressed: true);
+        m.Show(new ScrollShot.Core.Capture.OverlayState(true, new ScrollShot.Core.Capture.ScreenRect(1, 1, 50, 50), true));
+        Assert.Empty(m.Windows);
+        Assert.True(m.AllExcluded);
+    }
 }
