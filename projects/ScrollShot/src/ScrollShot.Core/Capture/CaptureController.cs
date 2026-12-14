@@ -1,77 +1,88 @@
+using ScrollShot.Core.Stitching;
+
 namespace ScrollShot.Core.Capture;
 
 public enum CapturePhase
 {
     /// <summary>Hotkey not held. Everything behaves normally; nothing is captured.</summary>
     Idle,
-    /// <summary>Hotkey held, dim layer shown, waiting for the left mouse button.</summary>
+    /// <summary>Hotkey held (camera mode), dim layer shown, waiting for the left mouse button.</summary>
     Armed,
-    /// <summary>Hotkey and left mouse button held. Drawing the rectangle, then capturing frames on wheel steps.</summary>
+    /// <summary>Hotkey and left mouse button held (motor running). Drawing the rectangle, then capturing scroll bursts.</summary>
     Selecting,
-    /// <summary>Left button released while frames were still waiting for the settle delay. Finishes when they are grabbed.</summary>
+    /// <summary>Left button released while a scroll burst was still running. Finishes when the burst ends with a pause.</summary>
     Draining,
+    /// <summary>Burst limit reached and the result already copied. Left button still held: the motor idles until release.</summary>
+    Limited,
 }
 
 /// <summary>
-/// Capture mode state machine (spec items 1-5, 7-9). Pure logic, no Windows calls: input arrives through the
-/// methods below, and the platform work goes through <see cref="ICaptureHost"/>. All calls must be made on one thread.
-/// Stitching (spec item 6) is not part of this class; a finished capture is handed out through <see cref="Completed"/>.
+/// Capture mode state machine (spec items 1-11). Pure logic, no Windows calls: input arrives through the methods below,
+/// and the platform work goes through <see cref="ICaptureHost"/>. All calls must be made on one thread.
+/// Frames live in memory only (inside the stitcher) and are cleared after the copy or on interrupt.
 /// </summary>
 public sealed class CaptureController
 {
-    /// <summary>Exactly 5 frames per capture. The 5th frame stops capturing and shows the green frame.</summary>
-    public const int FrameLimit = 5;
-
     /// <summary>Rectangles smaller than this (either side, in pixels) are treated as an accidental click; no frames are taken.</summary>
     public const int MinAreaSize = 8;
 
     private readonly ICaptureHost _host;
-    private readonly List<Frame> _frames = new();
-    private int _pending;
+    private readonly CaptureOptions _options;
+    private readonly FrameStitcher _stitcher;
+    private IDisposable? _burstTimer;
+    private IDisposable? _dragTimer;
+    private bool _frame1Taken;
+    private bool _inBurst;
     private int _session;
     private int _anchorX, _anchorY;
 
-    public CaptureController(ICaptureHost host) => _host = host;
+    public CaptureController(ICaptureHost host, CaptureOptions? options = null)
+    {
+        _host = host;
+        _options = options ?? new CaptureOptions();
+        _stitcher = NewStitcher();
+    }
 
     public CapturePhase Phase { get; private set; } = CapturePhase.Idle;
     public bool IsActive => Phase != CapturePhase.Idle;
-    public int FrameCount => _frames.Count;
-    public int PendingCount => _pending;
     public ScreenRect Area { get; private set; }
 
-    /// <summary>The rectangle is fixed after the first wheel step, so every frame has the same size for stitching.</summary>
-    public bool AreaLocked { get; private set; }
+    /// <summary>The rectangle is fixed once frame 1 is taken, so every frame has the same size for stitching.</summary>
+    public bool AreaLocked => _frame1Taken;
 
-    public bool LimitReached => _frames.Count >= FrameLimit;
+    /// <summary>Scroll bursts captured after frame 1 in the current capture.</summary>
+    public int BurstCount { get; private set; }
 
-    /// <summary>A capture finished (left button released, at least one frame). The receiver owns the frames and must clear them.</summary>
-    public event Action<CaptureResult>? Completed;
+    /// <summary>Frames kept by the stitcher right now (0 after a copy or an interrupt).</summary>
+    public int KeptFrameCount => _stitcher.KeptCount;
+
+    public bool LimitReached => BurstCount >= _options.BurstLimit;
 
     /// <summary>Event text for the log. Never contains screen content.</summary>
     public event Action<string>? Log;
 
-    /// <summary>Hotkey pressed: capture mode on, dim layer shown.</summary>
+    /// <summary>Hotkey pressed: camera mode on, dim layer shown.</summary>
     public void HotkeyDown()
     {
         if (Phase != CapturePhase.Idle) return;
         Phase = CapturePhase.Armed;
         _host.ShowOverlay(new OverlayState(true, null, false));
-        Log?.Invoke("Capture mode on");
+        Log?.Invoke("Camera mode on");
     }
 
-    /// <summary>Hotkey released: capture mode off. A capture still in progress is discarded and its frames cleared.</summary>
+    /// <summary>Hotkey released: camera mode off. A capture that has not been copied yet is interrupted: frames cleared, nothing copied.</summary>
     public void HotkeyUp()
     {
         if (Phase == CapturePhase.Idle) return;
-        if (Phase != CapturePhase.Armed)
-            Log?.Invoke($"Capture cancelled: hotkey released ({_frames.Count} frames discarded)");
+        if (Phase is CapturePhase.Selecting or CapturePhase.Draining)
+            Log?.Invoke($"Capture interrupted: hotkey released ({_stitcher.KeptCount} frames discarded, nothing copied)");
         ResetSession();
         Phase = CapturePhase.Idle;
         _host.ShowOverlay(OverlayState.Off);
-        Log?.Invoke("Capture mode off");
+        Log?.Invoke("Camera mode off");
     }
 
-    /// <summary>Left button pressed. Starts a new capture only while the hotkey is held and no capture is running.</summary>
+    /// <summary>Left button pressed (motor on). Starts a new capture only while the hotkey is held and no capture is running.</summary>
     public void LeftDown(int x, int y)
     {
         if (Phase != CapturePhase.Armed) return;
@@ -84,99 +95,164 @@ public sealed class CaptureController
         Log?.Invoke("Capture started");
     }
 
-    /// <summary>Pointer moved. While the left button is held and before the first frame, the rectangle follows it in any direction.</summary>
+    /// <summary>Pointer moved. Before frame 1 the rectangle follows it in any direction; standing still ends the drag.</summary>
     public void Move(int x, int y)
     {
-        if (Phase != CapturePhase.Selecting || AreaLocked) return;
+        if (Phase != CapturePhase.Selecting || _frame1Taken) return;
         Area = ScreenRect.FromCorners(_anchorX, _anchorY, x, y);
         PushOverlay();
+        _dragTimer?.Dispose();
+        var session = _session;
+        _dragTimer = _host.StartTimer(_options.DragEndPauseMs, () => OnDragEnd(session));
     }
 
     /// <summary>
-    /// Wheel step. Captures one frame, but only while the left button is held (spec item 9: otherwise nothing happens).
-    /// The wheel itself is never consumed, so the page scrolls as usual.
+    /// Wheel step. Only counts while the left button is held (spec item 10). The first wheel event takes frame 1 (if the drag
+    /// end did not already), then starts or extends a scroll burst. The wheel itself is never consumed.
     /// </summary>
     public void Wheel()
     {
         if (Phase != CapturePhase.Selecting) return;
-        if (Area.Width < MinAreaSize || Area.Height < MinAreaSize)
-        {
-            Log?.Invoke("Wheel ignored: rectangle too small");
-            return;
-        }
-        if (_frames.Count + _pending >= FrameLimit) return;
+        if (!TakeFrame1()) return;
 
-        AreaLocked = true;
-        _pending++;
+        _inBurst = true;
+        _burstTimer?.Dispose();
         var session = _session;
-        _host.RunAfterSettle(() => GrabFrame(session));
+        _burstTimer = _host.StartTimer(_options.BurstPauseMs, () => OnBurstEnd(session));
     }
 
-    /// <summary>Left button released: the capture ends. If frames are still waiting for the settle delay, it ends once they are grabbed.</summary>
+    /// <summary>Left button released (motor off). Before the limit this ends the capture and copies; after the limit it only stops the motor.</summary>
     public void LeftUp()
     {
-        if (Phase != CapturePhase.Selecting) return;
-        if (_pending > 0)
-            Phase = CapturePhase.Draining;
-        else
-            Finish();
+        switch (Phase)
+        {
+            case CapturePhase.Limited:
+                Phase = CapturePhase.Armed;
+                _host.ShowOverlay(new OverlayState(true, null, false));
+                Log?.Invoke("Motor stopped after limit (no second copy)");
+                break;
+            case CapturePhase.Selecting when _inBurst:
+                Phase = CapturePhase.Draining; // the frame of the running burst is taken at its pause
+                break;
+            case CapturePhase.Selecting:
+                TakeFrame1(); // released right after the drag: the rectangle itself is the result
+                CopyAndEnd();
+                break;
+        }
     }
 
-    private void GrabFrame(int session)
+    private void OnDragEnd(int session)
     {
-        if (session != _session || Phase is not (CapturePhase.Selecting or CapturePhase.Draining)) return; // stale: cancelled meanwhile
-        _pending--;
+        if (session != _session || Phase != CapturePhase.Selecting) return;
+        _dragTimer = null;
+        if (TakeFrame1()) Log?.Invoke("Drag ended (pointer still)");
+    }
+
+    /// <summary>Frame 1: the view inside the rectangle before any scroll. Taken once per capture.</summary>
+    private bool TakeFrame1()
+    {
+        if (_frame1Taken) return true;
+        if (Area.Width < MinAreaSize || Area.Height < MinAreaSize)
+        {
+            Log?.Invoke("Frame 1 skipped: rectangle too small");
+            return false;
+        }
+        _dragTimer?.Dispose();
+        _dragTimer = null;
+        var frame = _host.Grab(Area);
+        if (frame == null)
+        {
+            Log?.Invoke("Frame 1 grab failed");
+            return false;
+        }
+        _stitcher.Add(frame);
+        _frame1Taken = true;
+        Log?.Invoke($"Frame 1 captured ({frame.Width}x{frame.Height})");
+        return true;
+    }
+
+    private void OnBurstEnd(int session)
+    {
+        if (session != _session || Phase is not (CapturePhase.Selecting or CapturePhase.Draining)) return; // stale
+        _burstTimer = null;
+        _inBurst = false;
 
         var frame = _host.Grab(Area);
         if (frame == null)
-            Log?.Invoke("Frame grab failed");
+            Log?.Invoke("Burst frame grab failed");
         else
         {
-            _frames.Add(frame);
-            Log?.Invoke($"Frame {_frames.Count}/{FrameLimit} captured ({frame.Width}x{frame.Height})");
-            if (_frames.Count == FrameLimit)
-            {
-                PushOverlay();
-                Log?.Invoke("Frame limit reached");
-            }
+            var outcome = _stitcher.Add(frame);
+            Log?.Invoke($"Burst {BurstCount + 1}/{_options.BurstLimit}: {outcome}");
         }
+        BurstCount++; // a burst with no new content still counts (requires verification)
 
-        if (Phase == CapturePhase.Draining && _pending == 0) Finish();
-    }
-
-    private void Finish()
-    {
-        var frames = _frames.ToArray();
-        var area = Area;
-        _frames.Clear(); // ownership of the frames moves to the receiver
-        _session++;
-        AreaLocked = false;
-        Phase = CapturePhase.Armed; // hotkey is still held: a new left press starts a new capture
-        _host.ShowOverlay(new OverlayState(true, null, false));
-
-        if (frames.Length == 0)
+        if (BurstCount >= _options.BurstLimit)
         {
-            Log?.Invoke("Capture ended with no frames");
+            var wasDraining = Phase == CapturePhase.Draining;
+            Log?.Invoke("Burst limit reached");
+            CopyStitched(notify: false);
+            if (wasDraining)
+            {
+                EndToArmed();
+            }
+            else
+            {
+                Phase = CapturePhase.Limited;
+                _host.ShowOverlay(new OverlayState(true, Area, true)); // green frame; motor idles until LMB release
+            }
             return;
         }
-        Log?.Invoke($"Capture finished: {frames.Length} frames");
-        var handler = Completed;
-        if (handler == null)
-            foreach (var f in frames) f.Clear();
-        else
-            handler(new CaptureResult(area, frames));
+        if (Phase == CapturePhase.Draining) CopyAndEnd();
+    }
+
+    private void CopyAndEnd()
+    {
+        CopyStitched(notify: true);
+        EndToArmed();
+    }
+
+    /// <summary>Stitches the kept frames, copies the result, and clears every frame. Does nothing when there are no frames.</summary>
+    private void CopyStitched(bool notify)
+    {
+        var image = _stitcher.Build();
+        var kept = _stitcher.KeptCount;
+        _stitcher.Clear();
+        if (image == null)
+        {
+            Log?.Invoke("Capture ended with no frames; nothing copied");
+            return;
+        }
+        var ok = _host.CopyToClipboard(image);
+        var (w, h) = (image.Width, image.Height);
+        image.Clear();
+        Log?.Invoke(ok ? $"Copied to clipboard: {kept} frames stitched into {w}x{h}" : "Clipboard copy failed");
+        if (notify) _host.Notify(ok ? $"Screenshot copied to clipboard ({w}x{h})." : "Could not copy the screenshot to the clipboard.");
+    }
+
+    private void EndToArmed()
+    {
+        ResetSession();
+        Phase = CapturePhase.Armed; // hotkey still held: a new left press starts a new capture
+        _host.ShowOverlay(new OverlayState(true, null, false));
     }
 
     private void ResetSession()
     {
-        _session++; // invalidates callbacks that are still waiting for the settle delay
-        _pending = 0;
-        AreaLocked = false;
-        foreach (var f in _frames) f.Clear();
-        _frames.Clear();
+        _session++; // invalidates timers that already fired into the queue
+        _burstTimer?.Dispose();
+        _burstTimer = null;
+        _dragTimer?.Dispose();
+        _dragTimer = null;
+        _stitcher.Clear();
+        _frame1Taken = false;
+        _inBurst = false;
+        BurstCount = 0;
         Area = default;
     }
 
+    private FrameStitcher NewStitcher() => new(_options.MinNewFraction);
+
     private void PushOverlay() =>
-        _host.ShowOverlay(new OverlayState(true, Area, LimitReached));
+        _host.ShowOverlay(new OverlayState(true, Area, Phase == CapturePhase.Limited));
 }

@@ -17,9 +17,23 @@ public interface ICaptureHost
     /// <summary>Grabs the screen rectangle. Must not contain any overlay. Returns null on failure.</summary>
     Frame? Grab(ScreenRect area);
 
-    /// <summary>Runs <paramref name="action"/> once, on the controller's thread, after the frame settle delay.</summary>
-    void RunAfterSettle(Action action);
+    /// <summary>Starts a one-shot timer that runs <paramref name="action"/> on the controller's thread. Disposing the handle cancels it.</summary>
+    IDisposable StartTimer(int delayMs, Action action);
+
+    /// <summary>Puts the image on the clipboard (Clipboard.SetImage). Returns false on failure. The caller clears the image afterwards.</summary>
+    bool CopyToClipboard(Frame image);
+
+    /// <summary>Tray notification for the user.</summary>
+    void Notify(string text);
 }
 
-/// <summary>Frames of one finished capture. Ownership passes to the receiver, who must clear the frames when done.</summary>
-public sealed record CaptureResult(ScreenRect Area, IReadOnlyList<Frame> Frames);
+/// <summary>Timing and limits of a capture. Pause values are injectable so tests do not wait.</summary>
+/// <param name="BurstPauseMs">Pause with no wheel events that ends a scroll burst; the frame is taken then. Requires verification in live test.</param>
+/// <param name="DragEndPauseMs">Pointer standing still this long while drawing the rectangle ends the drag and takes frame 1. Requires verification in live test.</param>
+/// <param name="BurstLimit">Scroll bursts after frame 1. Fixed at 5 for now.</param>
+/// <param name="MinNewFraction">Share of a screen a frame must add to be kept.</param>
+public sealed record CaptureOptions(
+    int BurstPauseMs = 350,
+    int DragEndPauseMs = 600,
+    int BurstLimit = 5,
+    double MinNewFraction = ScrollShot.Core.Stitching.FrameStitcher.DefaultMinNewFraction);

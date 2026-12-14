@@ -33,16 +33,9 @@ public partial class App : System.Windows.Application
             ContextMenuStrip = BuildMenu(settingsPath),
         };
 
-        _host = new CaptureHost(new OverlayManager(), settings.FrameSettleDelayMs);
-        _controller = new CaptureController(_host);
+        _host = new CaptureHost(new OverlayManager(), text => Notify(text, ToolTipIcon.Info));
+        _controller = new CaptureController(_host, new CaptureOptions(settings.BurstPauseMs, settings.DragEndPauseMs));
         _controller.Log += AppLog.Write;
-        // Cycle 2 stops at keeping frames in memory. Stitching (cycle 3) and the clipboard (cycle 4) will consume them.
-        // Until then the frames are cleared immediately so screen content does not linger.
-        _controller.Completed += result =>
-        {
-            AppLog.Write($"Capture result: {result.Frames.Count} frames, area {result.Area.Width}x{result.Area.Height}");
-            foreach (var f in result.Frames) f.Clear();
-        };
         _mouse = new MouseHook(_controller);
 
         // F9 is a held key: RegisterHotKey reports the press, polling detects the release (no keyboard hook needed).
@@ -113,10 +106,10 @@ public partial class App : System.Windows.Application
             Notify($"Hotkey {combo} could not be registered (error {error}); it may be used by another app. Change it in Settings.");
     }
 
-    private void Notify(string text)
+    private void Notify(string text, ToolTipIcon icon = ToolTipIcon.Warning)
     {
         AppLog.Write(text);
-        _tray?.ShowBalloonTip(5000, "ScrollShot", text, ToolTipIcon.Warning);
+        _tray?.ShowBalloonTip(5000, "ScrollShot", text, icon);
     }
 
     private static void OpenSettingsFile(string path)

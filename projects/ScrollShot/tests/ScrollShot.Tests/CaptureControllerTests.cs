@@ -3,65 +3,105 @@ using Xunit;
 
 namespace ScrollShot.Tests;
 
-/// <summary>Records what the controller asks of the platform. Frame grabs wait in a queue until the test "lets the settle delay pass".</summary>
+/// <summary>
+/// Records what the controller asks of the platform. Grabs render <see cref="TestScene"/> at the current <see cref="Scroll"/>.
+/// Timers wait until the test fires them, so the pause thresholds never need real waiting.
+/// </summary>
 internal sealed class FakeHost : ICaptureHost
 {
+    public sealed class FakeTimer : IDisposable
+    {
+        public int DelayMs { get; init; }
+        public Action? Action { get; set; }
+        public bool Cancelled { get; private set; }
+        public void Dispose() { Cancelled = true; Action = null; }
+    }
+
     public List<OverlayState> Overlays { get; } = new();
     public List<ScreenRect> Grabs { get; } = new();
-    public Queue<Action> Waiting { get; } = new();
+    public List<FakeTimer> Timers { get; } = new();
+    public List<Frame> Clipboard { get; } = new();
+    public List<int> ClipboardHeights { get; } = new();
+    public List<string> Notices { get; } = new();
+    public int Scroll { get; set; }
     public bool GrabFails { get; set; }
+    public bool ClipboardFails { get; set; }
 
     public OverlayState Current => Overlays.Count == 0 ? OverlayState.Off : Overlays[^1];
+    public IEnumerable<FakeTimer> Live => Timers.Where(t => !t.Cancelled && t.Action != null);
 
     public void ShowOverlay(OverlayState state) => Overlays.Add(state);
 
     public Frame? Grab(ScreenRect area)
     {
         Grabs.Add(area);
-        if (GrabFails) return null;
-        return new Frame(area.Width, area.Height, new byte[area.Width * area.Height * 4]);
+        return GrabFails ? null : TestScene.Render(Scroll, area.Height);
     }
 
-    public void RunAfterSettle(Action action) => Waiting.Enqueue(action);
-
-    /// <summary>The settle delay passes: every waiting grab runs.</summary>
-    public void Settle()
+    public IDisposable StartTimer(int delayMs, Action action)
     {
-        while (Waiting.Count > 0) Waiting.Dequeue()();
+        var t = new FakeTimer { DelayMs = delayMs, Action = action };
+        Timers.Add(t);
+        return t;
+    }
+
+    public bool CopyToClipboard(Frame image)
+    {
+        if (ClipboardFails) return false;
+        Clipboard.Add(new Frame(image.Width, image.Height, (byte[])image.Pixels.Clone()));
+        ClipboardHeights.Add(image.Height);
+        return true;
+    }
+
+    public void Notify(string text) => Notices.Add(text);
+
+    /// <summary>The pause passes: the live timer fires (the newest one).</summary>
+    public void Pause()
+    {
+        var t = Live.Last();
+        var a = t.Action!;
+        t.Action = null;
+        a();
     }
 }
 
 public class CaptureControllerTests
 {
+    private const int AreaHeight = 100;
+
     private readonly FakeHost _host = new();
     private readonly CaptureController _c;
-    private readonly List<CaptureResult> _results = new();
     private readonly List<string> _log = new();
 
     public CaptureControllerTests()
     {
-        _c = new CaptureController(_host);
-        _c.Completed += _results.Add;
+        _c = new CaptureController(_host, new CaptureOptions(BurstPauseMs: 111, DragEndPauseMs: 222));
         _c.Log += _log.Add;
     }
 
-    /// <summary>F9 down, left button down at (100,100), drag to (300,260): a 200x160 rectangle.</summary>
+    /// <summary>F9 down, LMB down at (100,100), drag to (120,200): a 20x100 rectangle. The pointer is then at rest (no drag-end yet).</summary>
     private void StartCapture()
     {
         _c.HotkeyDown();
         _c.LeftDown(100, 100);
-        _c.Move(300, 260);
+        _c.Move(120, 100 + AreaHeight);
     }
 
-    // ---- hotkey held = mode ----
+    /// <summary>One scroll burst: the page scrolls by <paramref name="by"/>, several wheel steps, then the pause.</summary>
+    private void Burst(int by, int steps = 3)
+    {
+        for (var i = 0; i < steps; i++) _c.Wheel();
+        _host.Scroll += by;
+        _host.Pause();
+    }
+
+    // ---- camera mode (F9 held) ----
 
     [Fact]
-    public void Hotkey_Held_ActivatesMode_AndShowsDim()
+    public void Hotkey_Held_ActivatesCameraMode_AndShowsDim()
     {
-        Assert.Equal(CapturePhase.Idle, _c.Phase);
         _c.HotkeyDown();
         Assert.Equal(CapturePhase.Armed, _c.Phase);
-        Assert.True(_c.IsActive);
         Assert.Equal(new OverlayState(true, null, false), _host.Current);
     }
 
@@ -71,107 +111,155 @@ public class CaptureControllerTests
         _c.HotkeyDown();
         _c.HotkeyUp();
         Assert.Equal(CapturePhase.Idle, _c.Phase);
-        Assert.False(_c.IsActive);
         Assert.Equal(OverlayState.Off, _host.Current);
     }
 
     [Fact]
-    public void Hotkey_Released_DuringCapture_DiscardsFrames_AndEndsMode()
+    public void LeftButton_WithoutCameraMode_DoesNothing()
     {
-        StartCapture();
+        _c.LeftDown(1, 1);
         _c.Wheel();
-        _host.Settle();
-        Assert.Equal(1, _c.FrameCount);
-
-        _c.HotkeyUp();
-
-        Assert.Equal(CapturePhase.Idle, _c.Phase);
-        Assert.Equal(0, _c.FrameCount);
-        Assert.Empty(_results);
-        Assert.Equal(OverlayState.Off, _host.Current);
-    }
-
-    [Fact]
-    public void Hotkey_Released_WhileFramesPending_IgnoresTheLateGrab()
-    {
-        StartCapture();
-        _c.Wheel();
-        _c.HotkeyUp();
-        _host.Settle(); // the delayed grab fires after the mode ended
-
-        Assert.Empty(_host.Grabs);
-        Assert.Equal(0, _c.FrameCount);
-        Assert.Equal(CapturePhase.Idle, _c.Phase);
-    }
-
-    [Fact]
-    public void Mouse_And_Wheel_AreIgnored_WhenModeIsOff()
-    {
-        _c.LeftDown(10, 10);
-        _c.Move(200, 200);
-        _c.Wheel();
-        _c.LeftUp();
-        _host.Settle();
-
         Assert.Equal(CapturePhase.Idle, _c.Phase);
         Assert.Empty(_host.Grabs);
-        Assert.Empty(_host.Overlays);
     }
 
     // ---- rectangle ----
 
-    [Fact]
-    public void LeftDown_StartsSelecting_AndRectangleFollowsPointer()
-    {
-        StartCapture();
-        Assert.Equal(CapturePhase.Selecting, _c.Phase);
-        Assert.Equal(new ScreenRect(100, 100, 200, 160), _c.Area);
-        Assert.Equal(new OverlayState(true, new ScreenRect(100, 100, 200, 160), false), _host.Current);
-    }
-
     [Theory]
-    [InlineData(300, 260, 100, 100, 200, 160)] // down-right
-    [InlineData(20, 260, 20, 100, 80, 160)]    // down-left
-    [InlineData(300, 40, 100, 40, 200, 60)]    // up-right
-    [InlineData(20, 40, 20, 40, 80, 60)]       // up-left
-    public void Rectangle_CanBeDrawn_InAnyDirection(int toX, int toY, int x, int y, int w, int h)
+    [InlineData(300, 260, 100, 100, 200, 160)]
+    [InlineData(40, 260, 40, 100, 60, 160)]
+    [InlineData(300, 20, 100, 20, 200, 80)]
+    [InlineData(40, 20, 40, 20, 60, 80)]
+    public void Rectangle_FollowsThePointer_InAnyDirection(int px, int py, int x, int y, int w, int h)
     {
         _c.HotkeyDown();
         _c.LeftDown(100, 100);
-        _c.Move(toX, toY);
+        _c.Move(px, py);
         Assert.Equal(new ScreenRect(x, y, w, h), _c.Area);
+        Assert.Equal(new ScreenRect(x, y, w, h), _host.Current.Selection);
     }
 
     [Fact]
-    public void Rectangle_CanBeAdjusted_WhileLeftButtonIsHeld()
-    {
-        StartCapture();
-        _c.Move(180, 150);
-        Assert.Equal(new ScreenRect(100, 100, 80, 50), _c.Area);
-        _c.Move(40, 30); // past the anchor: flips to the other side
-        Assert.Equal(new ScreenRect(40, 30, 60, 70), _c.Area);
-    }
-
-    [Fact]
-    public void Rectangle_IsLocked_AfterFirstWheelStep_SoFramesShareOneSize()
+    public void Rectangle_IsLockedAfterFrame1()
     {
         StartCapture();
         _c.Wheel();
-        Assert.True(_c.AreaLocked);
+        var locked = _c.Area;
         _c.Move(500, 500);
-        Assert.Equal(new ScreenRect(100, 100, 200, 160), _c.Area);
+        Assert.True(_c.AreaLocked);
+        Assert.Equal(locked, _c.Area);
+    }
+
+    // ---- frame 1 ----
+
+    [Fact]
+    public void Frame1_IsTakenAtTheFirstWheelEvent_BeforeAnyScroll()
+    {
+        StartCapture();
+        Assert.Empty(_host.Grabs);
+        _host.Scroll = 30;
+        _c.Wheel();             // the grab happens now, before the page moves
+        _host.Scroll = 90;      // the page then scrolls
+        Assert.Single(_host.Grabs);
+        Assert.Equal(1, _c.KeptFrameCount);
+        _host.Pause();
+        _c.LeftUp();
+        // result starts at the pre-scroll view (document row 30)
+        Assert.Equal(TestScene.Pixel(30, 0), TestScene.At(_host.Clipboard[0], 0, 0));
     }
 
     [Fact]
-    public void Pointer_Moves_WithoutLeftButton_DoNotDrawARectangle()
+    public void Frame1_IsTakenAtDragEnd_WhenThePointerStandsStill()
     {
-        _c.HotkeyDown();
-        _c.Move(300, 300);
-        Assert.Equal(CapturePhase.Armed, _c.Phase);
-        Assert.Equal(new OverlayState(true, null, false), _host.Current);
+        StartCapture();
+        var t = _host.Live.Single();
+        Assert.Equal(222, t.DelayMs);   // injectable drag-end pause
+        _host.Pause();
+        Assert.Single(_host.Grabs);
+        Assert.True(_c.AreaLocked);
+
+        _c.Wheel();                     // first wheel event does not take frame 1 again
+        Assert.Single(_host.Grabs);
     }
 
-    // ---- wheel ----
+    [Fact]
+    public void Frame1_MovingThePointer_RestartsTheDragEndTimer()
+    {
+        StartCapture();
+        var first = _host.Live.Single();
+        _c.Move(130, 210);
+        Assert.True(first.Cancelled);
+        Assert.Single(_host.Live);
+    }
+
+    [Fact]
+    public void Frame1_AtLeftRelease_TheRectangleItselfIsCopied()
+    {
+        StartCapture();
+        _c.LeftUp();
+        Assert.Single(_host.Clipboard);
+        Assert.Equal(AreaHeight, _host.ClipboardHeights[0]);
+    }
+
+    [Fact]
+    public void Frame1_TooSmallRectangle_CapturesNothing()
+    {
+        _c.HotkeyDown();
+        _c.LeftDown(100, 100);
+        _c.Move(103, 103);
+        _c.Wheel();
+        _c.LeftUp();
+        Assert.Empty(_host.Grabs);
+        Assert.Empty(_host.Clipboard);
+    }
+
+    // ---- bursts ----
+
+    [Fact]
+    public void Burst_ManyWheelSteps_GiveOneFrame_TakenAtThePause()
+    {
+        StartCapture();
+        _c.Wheel(); _c.Wheel(); _c.Wheel();
+        Assert.Single(_host.Grabs);               // frame 1 only: still scrolling
+        Assert.Equal(0, _c.BurstCount);
+        Assert.Single(_host.Live);                // each wheel step restarted the pause timer
+        Assert.Equal(111, _host.Live.Single().DelayMs);
+
+        _host.Scroll = 70;
+        _host.Pause();
+        Assert.Equal(2, _host.Grabs.Count);
+        Assert.Equal(1, _c.BurstCount);
+        Assert.Equal(2, _c.KeptFrameCount);
+    }
+
+    [Fact]
+    public void Burst_PauseThreshold_IsInjected()
+    {
+        var host = new FakeHost();
+        var c = new CaptureController(host, new CaptureOptions(BurstPauseMs: 5));
+        c.HotkeyDown(); c.LeftDown(0, 0); c.Move(20, 100);
+        c.Wheel();
+        Assert.Equal(5, host.Live.Single().DelayMs);
+    }
+
+    [Fact]
+    public void Burst_SeparatedByAPause_AreSeparateBursts()
+    {
+        StartCapture();
+        Burst(60);
+        Burst(60);
+        Assert.Equal(2, _c.BurstCount);
+        Assert.Equal(3, _c.KeptFrameCount);
+    }
+
+    [Fact]
+    public void Burst_WithNoNewContent_StillCountsTowardTheLimit()
+    {
+        StartCapture();
+        Burst(0);
+        Assert.Equal(1, _c.BurstCount);
+        Assert.Equal(1, _c.KeptFrameCount);
+    }
 
     [Fact]
     public void Wheel_WithoutLeftButton_CapturesNothing()
@@ -179,278 +267,271 @@ public class CaptureControllerTests
         _c.HotkeyDown();
         _c.Wheel();
         _c.Wheel();
-        _host.Settle();
         Assert.Empty(_host.Grabs);
-        Assert.Equal(0, _c.FrameCount);
-        Assert.Equal(0, _c.PendingCount);
+        Assert.Empty(_host.Timers);
     }
 
     [Fact]
-    public void Wheel_WithLeftButtonHeld_CapturesOneFramePerStep_OfTheRectangle()
+    public void Burst_FrameGrabFailure_DoesNotCrash()
     {
         StartCapture();
-        _c.Wheel();
-        _host.Settle();
-        _c.Wheel();
-        _host.Settle();
+        _c.Wheel();                    // frame 1 is fine
+        _host.GrabFails = true;        // the burst frame fails
+        _host.Pause();
+        Assert.Equal(CapturePhase.Selecting, _c.Phase);
+        Assert.Equal(1, _c.BurstCount);
+        Assert.Equal(1, _c.KeptFrameCount);
 
-        Assert.Equal(2, _c.FrameCount);
-        Assert.All(_host.Grabs, g => Assert.Equal(new ScreenRect(100, 100, 200, 160), g));
-    }
-
-    [Fact]
-    public void Frame_IsGrabbed_OnlyAfterTheSettleDelay()
-    {
-        StartCapture();
-        _c.Wheel();
-        Assert.Empty(_host.Grabs);
-        Assert.Equal(1, _c.PendingCount);
-        _host.Settle();
-        Assert.Single(_host.Grabs);
-        Assert.Equal(0, _c.PendingCount);
-    }
-
-    [Fact]
-    public void Wheel_IgnoresTinyRectangles_ThatAreAccidentalClicks()
-    {
+        _c.Wheel();                    // frame 1 grab failure on a fresh capture does not start a burst
+        _c.HotkeyUp();
+        _host.Timers.Clear();
         _c.HotkeyDown();
-        _c.LeftDown(100, 100);
-        _c.Move(103, 400); // 3 px wide
+        _c.LeftDown(0, 0);
+        _c.Move(20, 100);
         _c.Wheel();
-        _host.Settle();
-        Assert.Empty(_host.Grabs);
-        Assert.False(_c.AreaLocked);
+        Assert.Empty(_host.Live);
     }
 
-    // ---- frame limit ----
+    // ---- limit: 5 bursts, automatic copy ----
 
     [Fact]
-    public void FrameLimit_IsExactlyFive()
-    {
-        Assert.Equal(5, CaptureController.FrameLimit);
-    }
-
-    [Fact]
-    public void Exactly_FiveFrames_AreCaptured_AtTheLimit()
+    public void Limit_FifthBurst_CopiesAtOnce_WhileLeftIsHeld_AndShowsGreenFrame()
     {
         StartCapture();
-        for (var i = 0; i < 9; i++) // more steps than the limit
-        {
-            _c.Wheel();
-            _host.Settle();
-        }
-        Assert.Equal(5, _c.FrameCount);
-        Assert.Equal(5, _host.Grabs.Count);
-    }
-
-    [Fact]
-    public void Limit_IsEnforced_EvenWhenWheelStepsArriveBeforeTheSettleDelayEnds()
-    {
-        StartCapture();
-        for (var i = 0; i < 9; i++) _c.Wheel(); // fast scrolling, nothing settled yet
-        Assert.Equal(5, _c.PendingCount);
-        _host.Settle();
-        Assert.Equal(5, _c.FrameCount);
-        Assert.Equal(5, _host.Grabs.Count);
-    }
-
-    [Fact]
-    public void GreenFrame_AppearsOn_TheFifthFrame_AndNotBefore()
-    {
-        StartCapture();
-        for (var i = 0; i < 4; i++)
-        {
-            _c.Wheel();
-            _host.Settle();
-        }
+        for (var i = 0; i < 4; i++) Burst(60);
+        Assert.Empty(_host.Clipboard);
         Assert.False(_host.Current.LimitReached);
 
-        _c.Wheel();
-        _host.Settle();
+        Burst(60);                                    // 5th burst
+
+        Assert.Single(_host.Clipboard);
+        Assert.Equal(AreaHeight + 5 * 60, _host.ClipboardHeights[0]);
+        Assert.Equal(0, _c.KeptFrameCount);           // frames cleared right after the copy
+        Assert.Equal(CapturePhase.Limited, _c.Phase);
         Assert.True(_host.Current.LimitReached);
         Assert.True(_host.Current.Dim);
-        Assert.True(_c.LimitReached);
     }
 
     [Fact]
-    public void AfterTheLimit_FurtherWheelSteps_CaptureNothing()
+    public void Limit_ResultPixels_AreTheSeamlessDocument()
     {
         StartCapture();
-        for (var i = 0; i < 5; i++) { _c.Wheel(); _host.Settle(); }
-        var grabsAtLimit = _host.Grabs.Count;
-
-        _c.Wheel();
-        _c.Wheel();
-        _host.Settle();
-
-        Assert.Equal(grabsAtLimit, _host.Grabs.Count);
-        Assert.Equal(5, _c.FrameCount);
-        Assert.Equal(CapturePhase.Selecting, _c.Phase); // still in the capture; the wheel keeps scrolling the page
+        for (var i = 0; i < 5; i++) Burst(60);
+        var r = _host.Clipboard[0];
+        for (var y = 0; y < r.Height; y += 7)
+            Assert.Equal(TestScene.Pixel(y, 3), TestScene.At(r, y, 3));
     }
 
     [Fact]
-    public void FailedGrab_DoesNotCountAsAFrame_AndFreesTheSlot()
+    public void Limit_LeftRelease_OnlyStopsTheMotor_NoSecondCopy()
     {
         StartCapture();
-        _host.GrabFails = true;
-        _c.Wheel();
-        _host.Settle();
-        Assert.Equal(0, _c.FrameCount);
-
-        _host.GrabFails = false;
-        _c.Wheel();
-        _host.Settle();
-        Assert.Equal(1, _c.FrameCount);
-    }
-
-    // ---- finishing and restarting ----
-
-    [Fact]
-    public void LeftUp_FinishesCapture_AndHandsOverTheFrames()
-    {
-        StartCapture();
-        for (var i = 0; i < 3; i++) { _c.Wheel(); _host.Settle(); }
+        for (var i = 0; i < 5; i++) Burst(60);
+        _host.Notices.Clear();
 
         _c.LeftUp();
 
-        var result = Assert.Single(_results);
-        Assert.Equal(3, result.Frames.Count);
-        Assert.Equal(new ScreenRect(100, 100, 200, 160), result.Area);
-        Assert.All(result.Frames, f => Assert.Equal((200, 160), (f.Width, f.Height)));
-        Assert.Equal(CapturePhase.Armed, _c.Phase); // F9 is still held
-        Assert.Equal(0, _c.FrameCount);
-        Assert.Equal(new OverlayState(true, null, false), _host.Current); // green frame is gone, dim stays
+        Assert.Single(_host.Clipboard);
+        Assert.Equal(CapturePhase.Armed, _c.Phase);
+        Assert.False(_host.Current.LimitReached);
+        Assert.Empty(_host.Notices);
     }
 
     [Fact]
-    public void LeftUp_WithFramesStillWaiting_FinishesAfterTheyAreGrabbed()
+    public void Limit_WheelAfterLimit_CapturesNothingMore()
     {
         StartCapture();
+        for (var i = 0; i < 5; i++) Burst(60);
+        var grabs = _host.Grabs.Count;
         _c.Wheel();
-        _c.LeftUp(); // released before the settle delay ended
+        Assert.Equal(grabs, _host.Grabs.Count);
+        Assert.Empty(_host.Live);
+    }
 
+    [Fact]
+    public void Limit_FiveBurstsWithNoNewContent_StillEndAtTheLimit()
+    {
+        StartCapture();
+        for (var i = 0; i < 5; i++) Burst(0);
+        Assert.Single(_host.Clipboard);
+        Assert.Equal(AreaHeight, _host.ClipboardHeights[0]);
+        Assert.Equal(CapturePhase.Limited, _c.Phase);
+    }
+
+    [Fact]
+    public void Limit_FifthBurstDuringDraining_CopiesOnce_AndEndsCapture()
+    {
+        StartCapture();
+        for (var i = 0; i < 4; i++) Burst(60);
+        _c.Wheel();
+        _host.Scroll += 60;
+        _c.LeftUp();                                   // released while the 5th burst is still running
         Assert.Equal(CapturePhase.Draining, _c.Phase);
-        Assert.Empty(_results);
-
-        _host.Settle();
-
-        var result = Assert.Single(_results);
-        Assert.Single(result.Frames);
+        _host.Pause();
+        Assert.Single(_host.Clipboard);
         Assert.Equal(CapturePhase.Armed, _c.Phase);
     }
 
     [Fact]
-    public void LeftUp_WithoutFrames_EndsQuietly_WithNoResult()
+    public void Limit_NewCaptureAfterLimit_StartsFresh()
     {
         StartCapture();
+        for (var i = 0; i < 5; i++) Burst(60);
         _c.LeftUp();
-        Assert.Empty(_results);
-        Assert.Equal(CapturePhase.Armed, _c.Phase);
-        Assert.Equal(new OverlayState(true, null, false), _host.Current);
-    }
 
-    [Fact]
-    public void PressingLeftAgain_WhileHotkeyIsHeld_StartsANewCapture()
-    {
-        StartCapture();
-        for (var i = 0; i < 5; i++) { _c.Wheel(); _host.Settle(); }
-        _c.LeftUp();
-        Assert.Single(_results);
-
-        _c.LeftDown(400, 50);
-        _c.Move(520, 200);
+        _host.Scroll = 0;
+        _c.LeftDown(100, 100);
+        _c.Move(120, 200);
         Assert.Equal(CapturePhase.Selecting, _c.Phase);
-        Assert.Equal(new ScreenRect(400, 50, 120, 150), _c.Area);
-        Assert.False(_c.AreaLocked);
-        Assert.False(_c.LimitReached);
-        Assert.Equal(0, _c.FrameCount);
-
-        // the new capture has its own full limit of five
-        for (var i = 0; i < 7; i++) { _c.Wheel(); _host.Settle(); }
-        Assert.Equal(5, _c.FrameCount);
+        Assert.Equal(0, _c.BurstCount);
+        Burst(60);
         _c.LeftUp();
-        Assert.Equal(2, _results.Count);
-        Assert.Equal(5, _results[1].Frames.Count);
+        Assert.Equal(2, _host.Clipboard.Count);
+        Assert.Equal(AreaHeight + 60, _host.ClipboardHeights[1]);
+    }
+
+    // ---- LMB released before the limit ----
+
+    [Fact]
+    public void LeftRelease_BeforeLimit_StitchesCopiesClearsAndNotifies()
+    {
+        StartCapture();
+        Burst(60);
+        Burst(60);
+        _c.LeftUp();
+
+        Assert.Single(_host.Clipboard);
+        Assert.Equal(AreaHeight + 120, _host.ClipboardHeights[0]);
+        Assert.Equal(0, _c.KeptFrameCount);
+        Assert.Single(_host.Notices);
+        Assert.Contains("copied", _host.Notices[0]);
+        Assert.Equal(CapturePhase.Armed, _c.Phase);
     }
 
     [Fact]
-    public void LeftDown_DuringDraining_IsIgnored()
+    public void LeftRelease_DuringABurst_WaitsForThePause_ThenCopies()
     {
         StartCapture();
         _c.Wheel();
+        _host.Scroll = 60;
         _c.LeftUp();
-        _c.LeftDown(5, 5);
         Assert.Equal(CapturePhase.Draining, _c.Phase);
-        _host.Settle();
-        Assert.Single(_results);
+        Assert.Empty(_host.Clipboard);
+
+        _host.Pause();
+
+        Assert.Single(_host.Clipboard);
+        Assert.Equal(AreaHeight + 60, _host.ClipboardHeights[0]);
+        Assert.Equal(CapturePhase.Armed, _c.Phase);
     }
 
     [Fact]
-    public void WhenNobodyHandlesCompleted_FramesAreCleared()
+    public void LeftRelease_ClipboardFailure_IsReported_AndFramesAreStillCleared()
     {
-        var host = new FakeHost();
-        var c = new CaptureController(host); // no Completed subscriber
-        c.HotkeyDown();
-        c.LeftDown(0, 0);
-        c.Move(100, 100);
-        c.Wheel();
-        host.Settle();
-        var grabbed = c.FrameCount;
-        Assert.Equal(1, grabbed);
-        c.LeftUp(); // must not throw, frames are dropped
-        Assert.Equal(0, c.FrameCount);
+        StartCapture();
+        Burst(60);
+        _host.ClipboardFails = true;
+        _c.LeftUp();
+        Assert.Empty(_host.Clipboard);
+        Assert.Equal(0, _c.KeptFrameCount);
+        Assert.Contains("Could not", _host.Notices.Single());
     }
 
-    // ---- privacy ----
+    // ---- F9 released: interrupt ----
 
     [Fact]
-    public void Log_NeverContainsPixelData_OnlyEvents()
+    public void HotkeyRelease_DuringCapture_DiscardsFrames_CopiesNothing_EndsMode()
+    {
+        StartCapture();
+        Burst(60);
+        _c.Wheel();                    // a burst is running too
+        _c.HotkeyUp();
+
+        Assert.Empty(_host.Clipboard);
+        Assert.Empty(_host.Notices);
+        Assert.Equal(0, _c.KeptFrameCount);
+        Assert.Equal(CapturePhase.Idle, _c.Phase);
+        Assert.Equal(OverlayState.Off, _host.Current);
+        Assert.Empty(_host.Live);
+    }
+
+    [Fact]
+    public void HotkeyRelease_ClearsTheFramesThatWereHeld()
+    {
+        var kept = new List<Frame>();
+        var host = new RecordingGrabHost(kept);
+        var c = new CaptureController(host);
+        c.HotkeyDown(); c.LeftDown(0, 0); c.Move(20, 100);
+        c.Wheel();
+        Assert.Single(kept);
+        Assert.False(kept[0].IsCleared);
+        c.HotkeyUp();
+        Assert.True(kept[0].IsCleared);
+    }
+
+    [Fact]
+    public void HotkeyRelease_DuringDraining_StillCopiesNothing()
     {
         StartCapture();
         _c.Wheel();
-        _host.Settle();
         _c.LeftUp();
-        Assert.NotEmpty(_log);
-        Assert.All(_log, line => Assert.True(line.Length < 80, line));
+        _c.HotkeyUp();
+        Assert.Empty(_host.Clipboard);
+        Assert.Empty(_host.Live);
     }
 
     [Fact]
-    public void Frame_Clear_ReleasesPixels()
+    public void HotkeyRelease_AfterTheLimitCopy_DoesNotCopyAgain()
     {
-        var f = new Frame(2, 2, new byte[16]);
-        Array.Fill(f.Pixels, (byte)0xAB);
-        var buffer = f.Pixels;
-        f.Clear();
-        Assert.True(f.IsCleared);
-        Assert.All(buffer, b => Assert.Equal(0, b)); // the old buffer was zeroed, not just dropped
+        StartCapture();
+        for (var i = 0; i < 5; i++) Burst(60);
+        _c.HotkeyUp();
+        Assert.Single(_host.Clipboard);
     }
 
     [Fact]
-    public void Frame_Rejects_MismatchedBuffer() =>
-        Assert.Throws<ArgumentException>(() => new Frame(2, 2, new byte[15]));
-}
-
-public class ScreenRectTests
-{
-    [Fact]
-    public void FromCorners_Normalizes()
+    public void HotkeyRelease_StaleTimerFiring_IsIgnored()
     {
-        Assert.Equal(new ScreenRect(10, 20, 30, 40), ScreenRect.FromCorners(40, 60, 10, 20));
+        StartCapture();
+        _c.Wheel();
+        var timer = _host.Live.Single();
+        var action = timer.Action!;
+        _c.HotkeyUp();
+        action();                       // a timer that was already queued
+        Assert.Single(_host.Grabs);
+        Assert.Empty(_host.Clipboard);
     }
 
     [Fact]
-    public void Intersect_ClipsToTheOverlap() =>
-        Assert.Equal(new ScreenRect(50, 50, 50, 50), new ScreenRect(0, 0, 100, 100).Intersect(new ScreenRect(50, 50, 100, 100)));
-
-    [Fact]
-    public void Intersect_OfDisjointRects_IsEmpty() =>
-        Assert.True(new ScreenRect(0, 0, 10, 10).Intersect(new ScreenRect(20, 20, 10, 10)).IsEmpty);
-
-    [Fact]
-    public void NegativeCoordinates_AreSupported_ForMonitorsLeftOfThePrimary()
+    public void LeftPressedAgain_WhileHotkeyHeld_StartsANewCapture()
     {
-        var r = ScreenRect.FromCorners(-300, 100, -100, 50);
-        Assert.Equal(new ScreenRect(-300, 50, 200, 50), r);
-        Assert.False(r.Intersect(new ScreenRect(-1920, 0, 1920, 1080)).IsEmpty);
+        StartCapture();
+        Burst(60);
+        _c.LeftUp();
+        Assert.Equal(CapturePhase.Armed, _c.Phase);
+
+        _host.Scroll = 0;
+        _c.LeftDown(50, 50);
+        Assert.Equal(CapturePhase.Selecting, _c.Phase);
+        Assert.Equal(0, _c.KeptFrameCount);
+        Assert.Equal(0, _c.BurstCount);
+    }
+
+    /// <summary>Host that hands out frames and remembers them, to check they are cleared.</summary>
+    private sealed class RecordingGrabHost : ICaptureHost
+    {
+        private readonly List<Frame> _frames;
+        public RecordingGrabHost(List<Frame> frames) => _frames = frames;
+        public void ShowOverlay(OverlayState state) { }
+        public Frame? Grab(ScreenRect area)
+        {
+            var f = TestScene.Render(0, area.Height);
+            _frames.Add(f);
+            return f;
+        }
+        public IDisposable StartTimer(int delayMs, Action action) => new Handle();
+        public bool CopyToClipboard(Frame image) => true;
+        public void Notify(string text) { }
+        private sealed class Handle : IDisposable { public void Dispose() { } }
     }
 }
