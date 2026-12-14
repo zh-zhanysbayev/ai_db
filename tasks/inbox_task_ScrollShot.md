@@ -5,6 +5,7 @@ Project: ScrollShot
 Spec: `tasks/preview_task_ScrollShot.md`
 Location: `projects/ScrollShot/` (inside ai_db)
 Work branch: `scrollshot/cycle-N` (push here, never to `main`)
+Cycle 1 is merged into `main` (commit `2254f2a`). Start each new cycle from `main`.
 Mode: mid. Builder orchestrates. Builder and guard review every report.
 
 Build and test on Windows 10 x64. Cloud sessions may not be able to build WPF (requires verification). If a cycle cannot build in the cloud, commit the code and state it in the outbox report.
@@ -28,7 +29,8 @@ Acceptance:
 Goal: capture mode per spec items 1–5, 7–9. Stitching comes in cycle 3.
 
 Steps:
-1. Combo press shows a dim layer. The layer is excluded from captures.
+0. Hotkey parser: accept a single key (F9) in addition to modifier combinations. Default in settings: `"Hotkey": "F9"`. Update the parser tests.
+1. F9 held shows a dim layer. The layer is excluded from captures.
 2. LMB held: draw the rectangle. It can be adjusted in any direction.
 3. While LMB is held, each wheel step captures one frame of the rectangle. Keep frames in memory.
 4. The 5th frame stops capture and shows a green frame at the monitor edges. The green frame is excluded from captures.
@@ -37,7 +39,8 @@ Steps:
 Acceptance:
 - Exactly 5 frames at the limit.
 - Overlays do not appear in the captured frames (test).
-- Pressing LMB again while the combo is held starts a new capture.
+- F9 held activates the mode. Releasing F9 ends it.
+- Pressing LMB again while F9 is held starts a new capture.
 
 ## Cycle 3: stitching and tests
 Goal: stitch frames vertically with overlap detection.

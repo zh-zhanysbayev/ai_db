@@ -1,2 +1,5 @@
 {"ts":"2026-12-14T21:58:00+05:00","event":"config_note","key":"temperature","status":"stub","note":"temperature is available only via API; chat has no temperature control; stub until owner sets own API key in alpha"}
 {"ts":"2026-12-14T22:58:00+05:00","event":"dispatch","project":"ScrollShot","files":["tasks/preview_task_ScrollShot.md","tasks/inbox_task_ScrollShot.md"],"mode":"mid","approved_by":"owner"}
+{"ts":"2026-12-14T23:52:00+05:00","event":"merge","project":"ScrollShot","from":"scrollshot/cycle-1","to":"main","commit":"2254f2a","approved_by":"owner"}
+{"ts":"2026-12-14T23:52:00+05:00","event":"hotkey_change","project":"ScrollShot","from":"Ctrl+Shift+S","via":"Alt+F9","to":"F9 (held)","reason":"Ctrl and Shift break wheel; Alt jumps back in browser tabs; Fn not visible to Windows","approved_by":"owner"}
+{"ts":"2026-12-14T23:52:00+05:00","event":"dispatch","project":"ScrollShot","cycle":2,"files":["tasks/inbox_task_ScrollShot.md","tasks/preview_task_ScrollShot.md"],"mode":"mid","approved_by":"owner"}
