@@ -1,6 +1,6 @@
 # inbox_task_ScrollShot
 
-Status: updated 2026-12-15; cycle 5 (fix round) ready for dispatch
+Status: updated 2026-12-15; cycle 5 (fix round) and cycle 6 (adjustable rectangle, sampling) ready for dispatch
 Project: ScrollShot
 Spec: `tasks/preview_task_ScrollShot.md` (read items 3–11 and the Modes section)
 Location: `projects/ScrollShot/` (inside ai_db)
@@ -117,6 +117,27 @@ Acceptance:
 Design decisions (requires verification in the live test):
 - Whether `SendMessageTimeout` to the child window reaches the content (step 5).
 - Whether the forwarded wheel and the original event never both scroll (step 7).
+
+## Cycle 6: adjustable rectangle and sampling during scroll
+Base: `scrollshot/cycle-5` (contains cycles 3–5 with the selection outline). Work branch: `scrollshot/cycle-6`. Read the task files from `main` (`git show origin/main:tasks/...`). Spec: items 3, 4, 5 and the edit table rows 12–13 in `tasks/preview_task_ScrollShot.md`.
+Reason (owner's live test, 2026-12-15 02:24–02:26, log `c2adcb02`): the rectangle locks on a 600 ms pause (`Drag ended (pointer still)`) before any scroll, so it cannot be stretched. One burst's scroll is larger than a small selection (`NoOverlap`), or the page barely moved (`TooLittleNewContent`, `NoNewContent`), so only frame 1 is stitched. Owner agreed to both changes below.
+
+Steps:
+1. Adjustable rectangle. While LMB is held, the rectangle can be drawn and adjusted. Remove the lock on `Drag ended (pointer still)`. Frame 1 is taken at the first wheel movement, before the page moves (the grab stays synchronous inside the wheel event, as in cycle 3). If the wheel never moves, frame 1 is taken at LMB release, as before. The outline windows follow every change. After frame 1 the rectangle is fixed.
+2. Sampling during wheel movement. From the first wheel movement until the burst pause, take a sample of the rectangle every `SampleIntervalMs` (default 100; allowed 50–300; in `settings.json`, not in the settings window). A burst still starts at the first wheel event after idle and ends after `BurstPauseMs` with no wheel events. Each burst counts once toward the limit of 5, as before.
+3. Memory limit. Do not store every sample. Stitch incrementally: keep a sample only if it adds new content (overlap with the last kept sample), and append it to the growing stitched buffer. Discard the raw sample at once. The buffer must not exceed 5 selection heights of content (for a 718×658 selection that is about 9.4 MB). Zero the buffer after copy or interrupt, as before.
+4. Counts and tail. The log must count kept samples and the tail separately: for example `stitched 3 kept + tail 1 into 699x590`. The clipboard copy must match the logged size.
+5. Logging. Per burst, one line: number of samples taken, number kept, outcome (`Burst N/5: kept K of S`, or `NoOverlap`, `TooLittleNewContent`, `NoNewContent` as before). Do not log every sample.
+6. Keep unchanged: frame 1 trigger rules for LMB release, F9 interrupt with no copy, the green limit frame at the monitor edges, the outline windows, the cycle 5 diagnostic keys (default off), and the 600 ms `DragEndPauseMs` setting (now unused for locking; remove it only if no code path uses it).
+7. Clipboard quality: do not change the clipboard format in this cycle. The owner will send an example of the quality problem first.
+
+Acceptance:
+- Build 0 warnings; tests pass. Add unit tests for: rectangle adjusted after a 1-second pause still changes the capture area until the first wheel movement; sampling every 100 ms with a scroll step larger than the selection height still stitches when the samples overlap; the memory cap; the count and tail in the log.
+- Owner's live test in Firefox: draw a small rectangle, pause for 1 second, resize it, then scroll. Expected: the stitched image contains more than frame 1, the burst lines show `kept` greater than 1 for most bursts, and the green limit frame still appears at the end.
+
+Design decisions (requires verification in the live test):
+- The sample interval (100 ms) against the speed of Firefox smooth scrolling.
+- Whether the memory cap of 5 selection heights is enough for the owner's usual selections.
 
 ## Guard notes (proposed, for review on cycle 1)
 - Screenshots may contain passwords or personal data. Keep frames in memory only. Do not write them to disk. Clear them after the clipboard copy or after an interrupt.

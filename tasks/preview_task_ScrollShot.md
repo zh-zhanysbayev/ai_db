@@ -16,8 +16,8 @@ Lightweight tray utility for vertical scrolling screenshots of a selected area, 
 ## Functional requirements
 1. Tray app, no main window. Hotkey F9 (single key, held) activates camera mode. The key is configurable in settings.json. The hotkey must not use Ctrl, Shift or Alt, because they change wheel behaviour (zoom, horizontal scroll, browser back and forward).
 2. F9 held dims the screen as a visual indicator. The dim layer is excluded from the screenshot.
-3. LMB held (with camera mode on): the user draws a rectangle. The rectangle is the capture area. It can be adjusted in any direction.
-4. Frame 1 is the current view inside the rectangle, taken before any scroll. Every later frame is one scroll burst: a burst starts when wheel movement starts and the frame is taken at the pause after it. Each burst gives one frame. Frames are selected by overlap when stitched, so each kept frame adds about one screen of new content.
+3. LMB held (with camera mode on): the user draws a rectangle. The rectangle is the capture area. It can be adjusted in any direction until frame 1 is taken (see item 4).
+4. Frame 1 is the current view inside the rectangle. It is taken at the first wheel movement, before the page moves, or at LMB release if the wheel does not move. The rectangle is fixed from that moment. While the wheel moves, frames are sampled at a fixed interval (about 100 ms). A sample is kept only if it adds new content, and kept samples are stitched by overlap, so a fast scroll is captured in full. Each scroll burst (wheel movement start to pause) counts as one toward the limit.
 5. Limit: 5 scroll bursts after frame 1. The 5 screens are a boundary, not a fixed height: if the content ends earlier, capture ends earlier. When the 5th burst is captured, capture ends automatically: the stitched result is copied to the clipboard at once (LMB still held), and a green frame appears at the monitor edges. The green frame is excluded from the screenshot. Wheel scrolling continues as normal. LMB release afterwards only stops the motor; it does not copy again.
 6. Scroll up and down are both allowed. Stitching decides frame order by overlap, not by wheel direction.
 7. LMB released before the limit: stitch the frames captured so far, copy the result to the clipboard, and end the capture.
@@ -42,10 +42,13 @@ Builder covers stitching (overlap detection, sticky headers, lazy loading, DPI s
 | 9 | Limit counts all frames | Limit is 5 scroll bursts after frame 1 | owner |
 | 10 | Stitched result copied only on LMB release | At the limit, stitched result copied at once while LMB is held; LMB release then only stops the motor | owner |
 | 11 | F9 release during capture not specified | F9 release with LMB held interrupts capture; nothing copied | owner |
+| 12 | Rectangle locks after a 600 ms pause (drag end) | Rectangle stays adjustable until the first wheel movement; frame 1 is taken then | owner, 2026-12-15 |
+| 13 | One frame per scroll burst, taken at the pause | Frames sampled during wheel movement (about every 100 ms); kept if they add content; limit still 5 bursts | owner, 2026-12-15 |
 
 ## Requires verification
 - Mechanism to exclude overlays from capture on Windows 10.
 - .NET 8 runtime and deployment size target.
+- Sample interval during wheel movement (about 100 ms, value set by builder, tuned in live test).
 - Pause threshold that ends a scroll burst (value set by builder, tuned in live test).
 - Frame 1 trigger: first wheel event or end of drag, whichever comes first (builder's choice, confirmed in live test).
 - Whether a burst with no new content still counts toward the 5-burst limit (current reading: yes).
