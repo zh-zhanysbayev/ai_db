@@ -1,0 +1,8 @@
+# Секреты: API-ключи и токены не коммитим никогда
+.env
+.env.*
+*.key
+*.pem
+.dev.vars
+.wrangler/
+secrets/
