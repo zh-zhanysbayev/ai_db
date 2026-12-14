@@ -36,7 +36,12 @@
     "audit_file": "logs/bureau_audit.jsonl",
     "intermediate_dir": "logs/intermediate",
     "final_dir": "logs/final",
-    "trace_chain": ["preview_task", "inbox_task", "outbox_task", "review_task"]
+    "trace_chain": [
+      "preview_task",
+      "inbox_task",
+      "outbox_task",
+      "review_task"
+    ]
   },
   "levels": {
     "sentry_checkpoint": {
@@ -75,5 +80,10 @@
       "reasoning_effort": "high",
       "allow_manual_override": true
     }
+  },
+  "temperature_policy": {
+    "status": "stub",
+    "reason": "temperature is controlled only through the API; the chat interface does not expose it",
+    "owner_setting": "later, in flexible settings, once the owner sets their own API key in alpha"
   }
 }

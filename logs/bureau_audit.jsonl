@@ -1,0 +1,1 @@
+{"ts":"2026-12-14T21:58:00+05:00","event":"config_note","key":"temperature","status":"stub","note":"temperature is available only via API; chat has no temperature control; stub until owner sets own API key in alpha"}
