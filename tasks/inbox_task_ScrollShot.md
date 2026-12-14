@@ -77,28 +77,30 @@ Steps:
 Acceptance: settings save and reload; the new hotkey takes effect after restart.
 
 ## Cycle 5: fix round (overlay blocks wheel; black captures after first use)
-Base: `scrollshot/cycle-4` (contains cycle 3 and cycle 4). Work branch: `scrollshot/cycle-5`. Read the task files from `main` (`git show origin/main:tasks/...`).
-Reason: owner's live test on cycle 3 build (log 01:01–01:03, 2026-12-15). Symptoms:
-- With camera mode on (F9 held), the mouse wheel does not scroll the page in Firefox (maximized window). Scrolling works again after F9 is released. Wheel events do reach the hook: bursts are counted, but every burst is `NoNewContent`.
-- The first capture after starting the app is correct. Every later capture in the same run is completely black, so the stitched result is black and bursts see identical frames.
-- No `Screen grab failed` or `SetWindowDisplayAffinity failed` lines in the log for these runs.
-Suspected cause (requires verification): `OverlayManager` reuses the same `OverlayWindow` instances across capture sessions (`Hide()` / `Show()`). `WS_EX_TRANSPARENT` and `SetWindowDisplayAffinity` are set only once, in `OnSourceInitialized`. After the first use, one of these may be lost, so the wheel is blocked and the overlay is captured.
+Base: `scrollshot/cycle-4` (contains cycle 3 and cycle 4). Work branch: `scrollshot/cycle-5` (continue on it, do not recreate). Read the task files from `main` (`git show origin/main:tasks/...`).
+
+Status:
+- Steps 1–3 (diagnostics, fresh overlay windows per session, re-applied styles): black captures fixed; wheel still blocked.
+- Step 4 (PostMessage to the top-level window under the cursor): screenshots work; scroll still does not work in Firefox (MozillaWindowClass) or in Explorer (CabinetWClass). Forwards log `post ok`, every burst is `NoNewContent`. Target ignored the posted message.
+- Owner decision: try step 5 once. If it fails, the next step is a different visual signal for camera mode (the dim layer is not used during scroll). That is a spec change and needs owner approval.
 
 Steps:
-1. Diagnostics first. On every `Show()` of an overlay window, log: whether `WS_EX_TRANSPARENT`, `WS_EX_NOACTIVATE` and `WS_EX_TOOLWINDOW` are set (`GetWindowLongPtr`), the value from `GetWindowDisplayAffinity`, and the window bounds. In `ScreenGrabber` or `CaptureController`, log a warning when a grabbed frame is all zero or near-black (e.g. mean below 2 per channel), with the frame index. Do not write frames to disk.
-2. Fresh overlay windows per camera-mode session. Create the overlay windows when camera mode turns on and close them when it turns off. Do not reuse windows across sessions.
-3. Re-apply the extended styles and `WDA_EXCLUDEFROMCAPTURE` on every show, not only in `OnSourceInitialized`. Keep it idempotent.
-4. Wheel passthrough. Check in the live test that the page scrolls with camera mode on (step 3 alone may fix it). If it still does not, the hook forwards the wheel itself: when the window under the cursor is an overlay, find the first non-overlay window under the cursor (`WindowFromPoint` with the overlay windows skipped, or `EnumWindows` in Z-order) and post `WM_MOUSEWHEEL` with the same `wParam` and `lParam` to it. The hook still does not consume the original wheel event. Document which path was taken in the outbox.
-5. Keep the cycle 3 logic unchanged: frame 1, bursts, limit, copy, F9 interrupt. Do not change the settings window (cycle 4).
+5. Forward with `SendMessageTimeout` to the deepest child window under the cursor. Find the top-level non-overlay window under the cursor (as in step 4). Find its child at the cursor point with `ChildWindowFromPointEx` (`CWP_SKIPINVISIBLE`), repeat until no child is found. Send `WM_MOUSEWHEEL` to that child with `SendMessageTimeout` (`SMTO_ABORTIFHUNG`, timeout 50 ms). Do not call `SendMessage` inside the low-level hook: the hook must return quickly (`LowLevelHooksTimeout`). Queue the forward to a worker thread and return from the hook at once. The hook still does not consume the wheel event.
+6. Log each forward: top-level class, child class, return value of `SendMessageTimeout`, last error when it returns 0, and whether it timed out.
+7. Check for double scroll: if the original wheel event also reaches the page, forwarding doubles the scroll. Log whether the overlay was topmost under the cursor at the time of the event (the forward only happens in that case, so this should not occur; confirm in the live test).
+
+Test rules (apply to every step):
+- Do not open applications, move the mouse, press keys or use the screen. The owner runs live tests.
+- Tests that create real overlay windows on the desktop are off by default. Enable them only with environment variable `SCROLLSHOT_DESKTOP_TESTS=1`. Each such test closes all its windows and stops its hooks in a `finally` block.
+- Before reporting, make sure no test host or ScrollShot process is left running (check with `tasklist`), and state the result in the outbox.
 
 Acceptance:
-- Build 0 warnings; `dotnet test` passes (all existing tests, plus a test that the per-session window setup applies the extended styles and the exclusion each time, if it can run without a real display).
-- Owner's live test on Firefox (maximized window): with F9 held, the wheel scrolls the page; the first capture and every later capture in the same app run show page content (not black); the stitched result pastes into a document.
-- Log contains the per-show diagnostic lines (step 1).
+- Build 0 warnings; all tests pass with desktop tests off by default.
+- Owner's live test, Firefox maximized and an Explorer folder with many files: with F9 and LMB held, the wheel scrolls the page; bursts show changing frames (not `NoNewContent`) when the content moves.
 
-Design decisions for review (requires verification in the live test):
-- Whether re-applying styles is enough (step 3) or the hook must forward the wheel (step 4).
-- Whether the per-session window creation adds visible delay when camera mode turns on.
+Design decisions (requires verification in the live test):
+- Whether `SendMessageTimeout` to the child window reaches the content (step 5).
+- Whether the forwarded wheel and the original event never both scroll (step 7).
 
 ## Guard notes (proposed, for review on cycle 1)
 - Screenshots may contain passwords or personal data. Keep frames in memory only. Do not write them to disk. Clear them after the clipboard copy or after an interrupt.
