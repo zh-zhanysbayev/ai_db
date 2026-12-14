@@ -82,12 +82,20 @@ Base: `scrollshot/cycle-4` (contains cycle 3 and cycle 4). Work branch: `scrolls
 Status:
 - Steps 1–3 (diagnostics, fresh overlay windows per session, re-applied styles): black captures fixed; wheel still blocked.
 - Step 4 (PostMessage to the top-level window under the cursor): screenshots work; scroll still does not work in Firefox (MozillaWindowClass) or in Explorer (CabinetWClass). Forwards log `post ok`, every burst is `NoNewContent`. Target ignored the posted message.
-- Owner decision: try step 5 once. If it fails, the next step is a different visual signal for camera mode (the dim layer is not used during scroll). That is a spec change and needs owner approval.
+- Owner decision (2026-12-15): option A, keep F9 and fix scrolling while F9 is held. Option B (LMB-only capture) rejected: LMB is needed for normal text selection and drag-scroll. Step 6 is the next step: a split test to find the cause before any new design.
 
 Steps:
 5. Forward with `SendMessageTimeout` to the deepest child window under the cursor. Find the top-level non-overlay window under the cursor (as in step 4). Find its child at the cursor point with `ChildWindowFromPointEx` (`CWP_SKIPINVISIBLE`), repeat until no child is found. Send `WM_MOUSEWHEEL` to that child with `SendMessageTimeout` (`SMTO_ABORTIFHUNG`, timeout 50 ms). Do not call `SendMessage` inside the low-level hook: the hook must return quickly (`LowLevelHooksTimeout`). Queue the forward to a worker thread and return from the hook at once. The hook still does not consume the wheel event.
 6. Log each forward: top-level class, child class, return value of `SendMessageTimeout`, last error when it returns 0, and whether it timed out.
 7. Check for double scroll: if the original wheel event also reaches the page, forwarding doubles the scroll. Log whether the overlay was topmost under the cursor at the time of the event (the forward only happens in that case, so this should not occur; confirm in the live test).
+
+6. Diagnostic split. Add two keys to `settings.json`, both off by default. They change nothing in the normal build:
+   - `"DiagnosticNoOverlay": true`: camera mode runs (hook, LMB, frames), but no overlay window is shown. Tests whether the overlay blocks the wheel.
+   - `"DiagnosticNoForward": true`: the wheel is not forwarded at all. Tests whether the hook alone blocks the wheel.
+   Log at startup which diagnostic keys are on. Do not add them to the settings window (cycle 4).
+   Purpose: decide between two causes before changing the design. Owner test with F9 held, no LMB: (a) `DiagnosticNoOverlay`: does the page scroll? (b) `DiagnosticNoForward`: does the page scroll?
+   If (a) scrolls, the overlay is the blocker. If (a) does not scroll, the hook or the mode is the blocker.
+   Owner's observation to keep in mind: with LMB held the page freezes inside the rectangle (no scroll) as well. Record that in the outbox; do not design around it yet.
 
 Test rules (apply to every step):
 - Do not open applications, move the mouse, press keys or use the screen. The owner runs live tests.
