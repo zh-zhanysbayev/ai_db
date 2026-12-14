@@ -2,13 +2,14 @@
 
 Project: ScrollShot
 Cycle: 5 (fix round: overlay blocks wheel; black captures after first use)
-Status: **success on build and automated tests; step 4 requires verification in the owner's second live test (Firefox, maximized)**
+Status: **success on build and automated tests; step 5 requires the owner's live test (Firefox maximized, Explorer folder)**
 Branch: `scrollshot/cycle-5` (pushed to origin, not merged into `main`). Base: `scrollshot/cycle-4` at `a0252b3`.
 Commit: head of `scrollshot/cycle-5`.
 Task files were read from `origin/main` (`aecc3ca`).
 
 ## Wheel path taken
-**Step 4 (the hook forwards the wheel).** Step 4 was implemented after a failed live test: with steps 1-3 applied (commit `80175a5`), the owner reported the wheel still blocked in Firefox (maximized) while F9 was held. Step 3 alone was not enough.
+**Step 5 (SendMessageTimeout to the deepest child, from a worker thread).** History: steps 1-3 fixed the black captures but not the wheel. Step 4 (PostMessage to the top-level window) was implemented after the first failed live test; in the second live test screenshots worked but the target ignored the posted message (Firefox `MozillaWindowClass`, Explorer `CabinetWClass`; log `post ok`, every burst `NoNewContent`). Step 5 replaces the PostMessage in step 4; the step 4 routing (which window is below the overlay) is kept.
+If step 5 fails too, the inbox says the next move is a different visual signal for camera mode. That is a spec change and needs the owner's approval; I did not start it.
 
 ## What was done
 1. **Diagnostics (first).**
@@ -17,27 +18,35 @@ Task files were read from `origin/main` (`aecc3ca`).
    - `CaptureController` logs `WARNING: frame 1 is black (mean ...)` or `WARNING: burst N is black (...)` when a grabbed frame has a mean below 2 per channel (`Frame.MeanChannel`, sampled, never writes pixels).
 2. **Fresh windows per session.** `OverlayManager` creates the overlay windows when camera mode turns on and closes them when it turns off (`Hide()` now closes). No window is reused across sessions.
 3. **Styles and exclusion re-applied.** `OverlayWindow.ApplyProtection` (click-through styles, exact bounds, `WDA_EXCLUDEFROMCAPTURE`) runs at creation and on every show, and again whenever a state update finds a style or the affinity missing. It is idempotent.
-4. **Step 4: wheel forwarding** (`WheelRouting.cs`, `MouseHook.cs`).
+4. **Step 4: wheel forwarding (routing kept; the PostMessage was replaced by step 5)** (`WheelRouting.cs`, `MouseHook.cs`).
    - On every wheel step the hook still calls the controller and still does not consume the event.
    - It then lists the visible top-level windows in Z-order (`EnumWindows`) and asks `WheelRouting.Choose`: if the topmost window that contains the cursor is an overlay, the target is the first window below it. Hidden, minimized, cloaked and click-through (`WS_EX_TRANSPARENT`) windows never count as the target.
    - The wheel step is posted with `PostMessage(WM_MOUSEWHEEL)` to that top-level window. `wParam` = the wheel delta from the hook in the high word, no key flags (the left button is consumed); `lParam` = screen x, y. The inbox said "same wParam and lParam": the hook's own `wParam` is only the message id, so the equivalent message values are rebuilt from the hook data.
    - When no overlay is on top (for example camera mode off), nothing is forwarded, so there is no double scrolling.
    - Path log lines: `Wheel forwarded past overlay to 0x... (class) (post ok)`, or `Wheel: overlay is under the cursor but no window below it was found; not forwarded`, or the post error.
    - `OverlayManager.IsOverlay` tells the hook which windows are ours.
-5. Cycle 3 logic (frame 1, bursts, limit, copy, F9 interrupt) and the settings window are unchanged.
+5. **Step 5: SendMessageTimeout to the deepest child** (`WheelForwarder.cs`, `WheelRouting.DeepestChild`).
+   - The hook decides at event time (as in step 4) whether an overlay is topmost under the cursor and which top-level window is below it. If so it only queues a job and returns at once. It never sends inside the hook.
+   - One background worker thread takes the jobs in order. It walks down from the top-level window with `ScreenToClient` + `ChildWindowFromPointEx(CWP_SKIPINVISIBLE)` until no child is found (loop and depth guarded), then calls `SendMessageTimeout(WM_MOUSEWHEEL, SMTO_ABORTIFHUNG, 50 ms)` on that child. The wheel delta and screen position are rebuilt from the hook data as in step 4. The original wheel event is still not consumed.
+   - Log line for each forward (steps 6 and 7 of the inbox): top-level class and handle, child class and handle, the return value of `SendMessageTimeout` and the message result, last error when it returned 0, whether it timed out (error 1460), and the words "overlay was topmost under cursor" (the forward only happens in that case). A full queue (256) drops the step and logs it.
+   - `AppLog` now takes a lock because the worker writes too.
+6. Cycle 3 logic (frame 1, bursts, limit, copy, F9 interrupt) and the settings window are unchanged.
 
 ## Test results
 - `dotnet build ScrollShot.sln -c Release`: 0 warnings, 0 errors.
-- `dotnet test ScrollShot.sln -c Release`: **117 passed, 0 failed** (105 before step 4, plus 12 new in `WheelRoutingTests`).
-- `WheelRoutingTests` (pure logic, no display): target is the first real window below an overlay; nothing forwarded without an overlay on top; windows not containing the point are skipped; half-open edges; hidden, minimized, cloaked and click-through windows are never the target; several overlays; overlay with nothing below; empty list; wheel delta (positive and negative) and coordinates (including negative x on a left monitor) packed correctly.
-- New tests: `OverlaySessionTests` (real windows on the desktop, three sessions in a row: windows are new each time, and the three styles and affinity 0x11 are read back from Windows each time; styles and affinity removed on purpose are repaired on the next show) and `BlackFrameWarningTests` (frame 1 and burst warnings with their index, no warning on normal frames, mean separates black from content).
-- The cycle 2 overlay exclusion test still passes.
-- The actual posting to Firefox was not run (no live test on my side; I did not open apps or use the screen).
-- Not reproduced here: the black captures and the blocked wheel were seen only in your live run; this machine had no such failure to reproduce, so the cause is still unconfirmed.
+- `dotnet test ScrollShot.sln -c Release` (desktop tests off by default): **118 passed, 0 failed, 4 skipped** (the 4 skipped are the desktop overlay tests).
+- Desktop tests (`OverlayExclusionTests`, `OverlaySessionTests`) now use `[DesktopFact]` and run only with `SCROLLSHOT_DESKTOP_TESTS=1`. I did not run them this round, so no window was created. The exclusion test now closes its backdrop and overlay windows in a `finally` block; the session tests already dispose their manager through `using`.
+- New tests (pure logic, no display): `DeepestChildTests` (walks to the deepest child, no child, child equals parent, cycle, the screen point reaches every level); `WheelRoutingTests` from step 4 still pass.
+- Not tested automatically: the real `SendMessageTimeout` into Firefox or Explorer. I did not open applications, move the mouse, press keys, use the screen or start ScrollShot.
+
+## Process check (before reporting)
+`tasklist` / process list: **no `testhost` and no `ScrollShot` process is running.** Three `dotnet.exe` processes remain: two MSBuild node processes and the Roslyn compiler server (`VBCSCompiler`), left by my builds; they are idle build servers and exit on their own. I left them because killing them is not needed for the check.
 
 ## Requires verification (live test)
-- Step 4: with F9 held, the page in Firefox (maximized) scrolls, once per notch (no double scroll, no missing steps). Smooth scrolling and burst frames should then show new content. The log shows the forward lines and the target class (Firefox: `MozillaWindowClass`).
-- Whether posting to the top-level window is enough for Firefox, or the target must be the child window under the cursor.
+- **Owner's live test (Firefox maximized, and an Explorer folder with many files):** with F9 and LMB held, the wheel scrolls the page and bursts show changing frames, not `NoNewContent`.
+- Whether `SendMessageTimeout` to the child reaches the content (step 5). Read the log: child class (Firefox may have no child, then the top-level is the target), return value, last error, timed out.
+- Whether the forwarded wheel and the original event never both scroll (step 7): each notch should move the page once. The log says the overlay was topmost at the time of each forward.
+- Request to the owner: I cannot judge scrolling without the screen, so please run the live test and send the log.
 - Whether step 3 alone restores wheel scrolling in Firefox with F9 held (decides whether step 4 is needed).
 - Whether the first and every later capture in one app run show page content, not black. If a capture is still black, the log now shows the overlay state and the black warning for that frame.
 - Whether creating windows per session adds a visible delay when camera mode turns on. Not measured.

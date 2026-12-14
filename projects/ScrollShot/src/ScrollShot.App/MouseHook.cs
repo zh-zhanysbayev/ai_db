@@ -20,6 +20,7 @@ internal sealed class MouseHook : IDisposable
     private bool _stopPending;
 
     private readonly Func<IntPtr, bool> _isOverlay;
+    private readonly WheelForwarder _forwarder = new();
 
     public MouseHook(CaptureController controller, Func<IntPtr, bool> isOverlay)
     {
@@ -102,8 +103,9 @@ internal sealed class MouseHook : IDisposable
     }
 
     /// <summary>
-    /// Step 4: when the topmost window under the cursor is an overlay, post the same wheel step to the first window below it.
-    /// Windows 10 does not let wheel messages of other processes pass through our click-through overlay.
+    /// Steps 4-5: when the topmost window under the cursor is an overlay, hand the wheel step to the worker, which sends it to the
+    /// deepest child of the first window below the overlay. Windows 10 does not let wheel messages of other processes pass through
+    /// our click-through overlay, and a post to the top-level window was ignored (live test).
     /// </summary>
     private void ForwardWheel(NativeMethods.MSLLHOOKSTRUCT data)
     {
@@ -126,20 +128,13 @@ internal sealed class MouseHook : IDisposable
             AppLog.Write("Wheel: overlay is under the cursor but no window below it was found; not forwarded");
             return;
         }
-        var ok = NativeMethods.PostMessage(route.Target, NativeMethods.WM_MOUSEWHEEL,
-            WheelRouting.WheelWParam(data.MouseData), WheelRouting.WheelLParam(data.X, data.Y));
-        AppLog.Write($"Wheel forwarded past overlay to {Describe(route.Target)} (post {(ok ? "ok" : "failed, error " + Marshal.GetLastWin32Error())})");
-    }
-
-    private static string Describe(IntPtr hwnd)
-    {
-        var sb = new System.Text.StringBuilder(64);
-        NativeMethods.GetClassName(hwnd, sb, sb.Capacity);
-        return $"0x{hwnd.ToInt64():X} ({sb})";
+        // Step 5: no sending inside the hook. The worker finds the deepest child and calls SendMessageTimeout.
+        _forwarder.Post(new WheelJob(route.Target, data.X, data.Y, data.MouseData));
     }
 
     public void Dispose()
     {
         if (IsInstalled) Unhook();
+        _forwarder.Dispose();
     }
 }

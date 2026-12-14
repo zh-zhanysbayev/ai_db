@@ -39,7 +39,7 @@ public class OverlaySessionTests
         Assert.True(w.Excluded);
     }
 
-    [Fact]
+    [DesktopFact]
     public void EverySession_GetsFreshWindows_WithStylesAndExclusion()
     {
         Assert.True(OverlayManager.IsExclusionSupported);
@@ -64,7 +64,7 @@ public class OverlaySessionTests
         });
     }
 
-    [Fact]
+    [DesktopFact]
     public void LostStylesAndAffinity_AreRepaired_OnTheNextShow()
     {
         RunSta(() =>

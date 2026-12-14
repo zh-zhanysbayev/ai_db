@@ -44,6 +44,24 @@ internal static class WheelRouting
 
     private static bool Contains(ScreenRect r, int x, int y) => x >= r.X && x < r.Right && y >= r.Y && y < r.Bottom;
 
+    /// <summary>
+    /// Walks down from <paramref name="topLevel"/> to the deepest child window containing the screen point.
+    /// <paramref name="childAt"/>(parent, x, y) returns the child of <paramref name="parent"/> at that point, or the parent itself,
+    /// or zero when there is none. Stops at the first window without a child, and never loops or goes deeper than 32 levels.
+    /// </summary>
+    public static IntPtr DeepestChild(IntPtr topLevel, int x, int y, Func<IntPtr, int, int, IntPtr> childAt)
+    {
+        var current = topLevel;
+        var seen = new HashSet<IntPtr> { current };
+        for (var depth = 0; depth < 32; depth++)
+        {
+            var child = childAt(current, x, y);
+            if (child == IntPtr.Zero || !seen.Add(child)) break; // none, itself, or a cycle
+            current = child;
+        }
+        return current;
+    }
+
     /// <summary>The wParam of WM_MOUSEWHEEL: wheel delta in the high word, key flags (none: the left button is consumed) in the low word.</summary>
     public static IntPtr WheelWParam(uint mouseData) => new((long)(short)(mouseData >> 16) << 16);
 

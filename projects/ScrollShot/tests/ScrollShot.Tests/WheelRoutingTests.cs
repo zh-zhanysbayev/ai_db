@@ -106,3 +106,34 @@ public class WheelRoutingTests
         Assert.Equal(-100, (short)(lp & 0xFFFF));
     }
 }
+
+public class DeepestChildTests
+{
+    private static Func<IntPtr, int, int, IntPtr> Tree(params (long parent, long child)[] edges) =>
+        (p, _, _) => edges.Where(e => e.parent == p.ToInt64()).Select(e => new IntPtr(e.child)).FirstOrDefault();
+
+    [Fact]
+    public void WalksDownToTheDeepestChild() =>
+        Assert.Equal(new IntPtr(4), WheelRouting.DeepestChild(new IntPtr(1), 5, 5, Tree((1, 2), (2, 3), (3, 4))));
+
+    [Fact]
+    public void NoChild_ReturnsTheTopLevelItself() =>
+        Assert.Equal(new IntPtr(1), WheelRouting.DeepestChild(new IntPtr(1), 5, 5, Tree()));
+
+    [Fact]
+    public void ChildThatIsTheParentItself_StopsThere() =>
+        Assert.Equal(new IntPtr(2), WheelRouting.DeepestChild(new IntPtr(1), 5, 5, Tree((1, 2), (2, 2))));
+
+    [Fact]
+    public void Cycle_DoesNotLoopForever() =>
+        Assert.Equal(new IntPtr(2), WheelRouting.DeepestChild(new IntPtr(1), 5, 5, Tree((1, 2), (2, 1))));
+
+    [Fact]
+    public void ScreenPoint_IsPassedToEveryLevel()
+    {
+        var points = new List<(int, int)>();
+        WheelRouting.DeepestChild(new IntPtr(1), 7, 9, (p, x, y) => { points.Add((x, y)); return p.ToInt64() < 3 ? p + 1 : IntPtr.Zero; });
+        Assert.All(points, pt => Assert.Equal((7, 9), pt));
+        Assert.Equal(3, points.Count);
+    }
+}

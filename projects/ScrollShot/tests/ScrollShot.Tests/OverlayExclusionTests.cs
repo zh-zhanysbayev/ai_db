@@ -29,7 +29,7 @@ public class OverlayExclusionTests
     private const int RingPx = 4;          // outer ring of the monitor, where the green frame sits
     private const int SettleMs = 700;      // DWM needs a moment to compose the new windows
 
-    [Fact]
+    [DesktopFact]
     public void Overlays_AreExcluded_FromCapturedFrames()
     {
         Assert.True(OverlayManager.IsExclusionSupported, "Windows 10 build 19041+ is required for this test");
@@ -45,7 +45,7 @@ public class OverlayExclusionTests
         Assert.True(r.InsideHoleChanged <= r.NoiseHole + 0.01, $"Selection area changed by {r.InsideHoleChanged:P2} (noise floor {r.NoiseHole:P2}); an overlay leaked into the capture area");
     }
 
-    [Fact]
+    [DesktopFact]
     public void Control_WithoutExclusion_OverlaysAreVisibleInTheCapture()
     {
         var r = RunSta(exclude: false);
@@ -106,21 +106,29 @@ public class OverlayExclusionTests
             NativeMethods.AddExtendedStyle(hwnd, NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TRANSPARENT);
             NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, area.X, area.Y, area.Width, area.Height, NativeMethods.SWP_NOACTIVATE);
         };
-        backdrop.Show();
-        Pump(SettleMs);
+        bool excluded;
+        Frame baseline, baseline2, withOverlays;
+        try
+        {
+            backdrop.Show();
+            Pump(SettleMs);
 
-        // Two grabs with no overlay, a moment apart: how much the backdrop changes on its own (expected: nothing).
-        var baseline = Grab(area);
-        Pump(SettleMs);
-        var baseline2 = Grab(area);
+            // Two grabs with no overlay, a moment apart: how much the backdrop changes on its own (expected: nothing).
+            baseline = Grab(area);
+            Pump(SettleMs);
+            baseline2 = Grab(area);
 
-        // Everything at once: dim layer, selection hole with outline, and the green frame.
-        overlays.Show(new OverlayState(Dim: true, Selection: hole, LimitReached: true));
-        Pump(SettleMs);
-        var withOverlays = Grab(area);
-        var excluded = overlays.AllExcluded;
-        overlays.Hide();
-        backdrop.Close();
+            // Everything at once: dim layer, selection hole with outline, and the green frame.
+            overlays.Show(new OverlayState(Dim: true, Selection: hole, LimitReached: true));
+            Pump(SettleMs);
+            withOverlays = Grab(area);
+            excluded = overlays.AllExcluded;
+        }
+        finally
+        {
+            overlays.Hide();   // closes every overlay window
+            backdrop.Close();
+        }
 
         Func<(int x, int y), bool> all = _ => true;
         var ring = IsInRing(w, h);
