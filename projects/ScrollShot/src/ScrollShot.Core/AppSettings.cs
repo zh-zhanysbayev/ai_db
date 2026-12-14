@@ -20,6 +20,30 @@ public sealed class AppSettings
     /// <summary>Pointer standing still this long while drawing the rectangle ends the drag and takes frame 1. Requires verification in live test.</summary>
     public int DragEndPauseMs { get; set; } = DefaultDragEndPauseMs;
 
+    public const int MinBurstPauseMs = 100, MaxBurstPauseMs = 2000;
+    public const int MinDragEndPauseMs = 200, MaxDragEndPauseMs = 3000;
+
+    /// <summary>Burst limit shown in the settings window. Fixed at 5 for now; not stored in the file.</summary>
+    public const int BurstLimit = 5;
+
+    /// <summary>
+    /// Checks the values. The hotkey must parse and must not use Ctrl, Shift or Alt (they change wheel behaviour: zoom,
+    /// horizontal scroll, browser back and forward). Returns one message per problem; empty when valid.
+    /// </summary>
+    public IReadOnlyList<string> Validate()
+    {
+        var errors = new List<string>();
+        if (!HotkeyCombo.TryParse(Hotkey, out var combo))
+            errors.Add("Hotkey is not valid. Use a function key such as F9.");
+        else if ((combo.Modifiers & (HotkeyModifiers.Control | HotkeyModifiers.Shift | HotkeyModifiers.Alt)) != 0)
+            errors.Add("Hotkey must not use Ctrl, Shift or Alt: they change what the mouse wheel does.");
+        if (BurstPauseMs is < MinBurstPauseMs or > MaxBurstPauseMs)
+            errors.Add($"Burst pause must be {MinBurstPauseMs}-{MaxBurstPauseMs} ms.");
+        if (DragEndPauseMs is < MinDragEndPauseMs or > MaxDragEndPauseMs)
+            errors.Add($"Drag-end pause must be {MinDragEndPauseMs}-{MaxDragEndPauseMs} ms.");
+        return errors;
+    }
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     public static string DefaultPath => Path.Combine(

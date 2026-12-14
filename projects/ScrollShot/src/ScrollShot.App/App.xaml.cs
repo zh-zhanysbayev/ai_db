@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Forms;
 using System.Windows.Threading;
@@ -17,6 +16,7 @@ public partial class App : System.Windows.Application
     private MouseHook? _mouse;
     private DispatcherTimer? _holdTimer;
     private HotkeyCombo? _combo;
+    private SettingsWindow? _settingsWindow;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -84,8 +84,7 @@ public partial class App : System.Windows.Application
     private ContextMenuStrip BuildMenu(string settingsPath)
     {
         var menu = new ContextMenuStrip();
-        // Settings window arrives in cycle 4; until then this opens the settings file.
-        menu.Items.Add("Settings", null, (_, _) => OpenSettingsFile(settingsPath));
+        menu.Items.Add("Settings", null, (_, _) => OpenSettings(settingsPath));
         menu.Items.Add("Exit", null, (_, _) => Shutdown());
         return menu;
     }
@@ -112,10 +111,18 @@ public partial class App : System.Windows.Application
         _tray?.ShowBalloonTip(5000, "ScrollShot", text, icon);
     }
 
-    private static void OpenSettingsFile(string path)
+    private void OpenSettings(string path)
     {
-        try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
-        catch (Exception ex) { AppLog.Write($"Cannot open settings: {ex.Message}"); }
+        if (_settingsWindow != null)
+        {
+            _settingsWindow.Activate();
+            return;
+        }
+        _settingsWindow = new SettingsWindow(path, AppSettings.Load(path));
+        _settingsWindow.Saved += _ => Notify("Settings saved. Restart ScrollShot to apply them.", ToolTipIcon.Info);
+        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Show();
+        _settingsWindow.Activate();
     }
 
     protected override void OnExit(ExitEventArgs e)
