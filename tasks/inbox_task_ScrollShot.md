@@ -97,6 +97,14 @@ Steps:
    If (a) scrolls, the overlay is the blocker. If (a) does not scroll, the hook or the mode is the blocker.
    Owner's observation to keep in mind: with LMB held the page freezes inside the rectangle (no scroll) as well. Record that in the outbox; do not design around it yet.
 
+7. Replace the full-screen overlay with an outline. Confirmed by step 6: the full-screen overlay window blocks the wheel, and the page scrolls when it is not shown. Owner choice (2026-12-15): outline around the selection only.
+   - Remove the full-screen dim layer from the normal path. No full-screen window is created in camera mode.
+   - Selection outline: four thin opaque windows (2 px, not layered, `AllowsTransparency=false`) placed along the four edges of the rectangle. Update them while the rectangle is drawn. Mark them `WS_EX_TRANSPARENT`, `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW`, and exclude them from capture with `WDA_EXCLUDEFROMCAPTURE`.
+   - Limit signal: the green frame at the monitor edges uses the same approach: four thin edge windows, not covering the centre. Excluded from capture.
+   - Log each show of an outline or edge window: rectangle, `WS_EX_TRANSPARENT` state, display affinity.
+   - Capture-area diagnostics: for each capture, log the selection in logical and physical pixels (with the scale factor), and the size of the stitched result. This answers the owner's question about a capture covering only a third of the selection.
+   - `DiagnosticNoOverlay` is no longer needed for scrolling. Keep the key (default false) for future tests.
+
 Test rules (apply to every step):
 - Do not open applications, move the mouse, press keys or use the screen. The owner runs live tests.
 - Tests that create real overlay windows on the desktop are off by default. Enable them only with environment variable `SCROLLSHOT_DESKTOP_TESTS=1`. Each such test closes all its windows and stops its hooks in a `finally` block.
