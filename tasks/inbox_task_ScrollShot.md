@@ -5,7 +5,7 @@ Project: ScrollShot
 Spec: `tasks/preview_task_ScrollShot.md`
 Location: `projects/ScrollShot/` (inside ai_db)
 Work branch: `scrollshot/cycle-N` (push here, never to `main`)
-Cycle 1 is merged into `main` (commit `2254f2a`). Start each new cycle from `main`.
+Cycle 1 is merged into `main` (commit `2254f2a`). Cycle 2 is on `scrollshot/cycle-2` (commit `82ddf07`), not yet merged. Cycle 3 starts from `scrollshot/cycle-2`. Merge into `main` only after the owner's live test.
 Mode: mid. Builder orchestrates. Builder and guard review every report.
 
 Build and test on Windows 10 x64. Cloud sessions may not be able to build WPF (requires verification). If a cycle cannot build in the cloud, commit the code and state it in the outbox report.
@@ -42,30 +42,32 @@ Acceptance:
 - F9 held activates the mode. Releasing F9 ends it.
 - Pressing LMB again while F9 is held starts a new capture.
 
-## Cycle 3: stitching and tests
-Goal: stitch frames vertically with overlap detection.
+## Cycle 3: stitching, frame selection, clipboard
+Base: `scrollshot/cycle-2`. Work branch: `scrollshot/cycle-3`. Read the task files from `main` (`git show main:tasks/...`). The cycle 2 branch has older task files.
+Goal: stitch frames into one image, copy it to the clipboard, and count the limit in screens.
 
 Steps:
-1. Implement stitching in `ScrollShot.Core`: find the overlap between consecutive frames.
-2. Start with exact row matching. Add row hashing if needed.
-3. Unit tests for: overlap detection, sticky headers, repeated content, DPI scaling.
+1. Keep grabbing on every wheel step, as in cycle 2.
+2. Stitching in `ScrollShot.Core`: find the vertical overlap between consecutive frames. Start with exact row matching. Add row hashing if needed. Handle sticky headers and repeated content.
+3. Frame selection: keep a frame only if it adds about one screen of new content relative to the last kept frame. Limit: 5 screens of stitched content. On reaching it, stop capture and show the green frame (cycle 2 behaviour).
+4. Releasing LMB stitches the kept frames vertically, copies the result with `Clipboard.SetImage`, clears the frames, and shows a tray notification on success.
+5. Releasing F9 while LMB is held: keep the current behaviour (discard) until the owner decides.
+6. Settings window is not in this cycle.
 
 Acceptance:
-- Unit tests pass.
-- Stitching of 5 synthetic frames produces the expected height.
+- Unit tests pass for: overlap detection, frame selection, the 5-screen limit, sticky header, repeated content.
+- Owner's live test on the PC: the result pastes into a browser or a document.
 
-## Cycle 4: clipboard, settings, finalize
-Goal: complete the flow end to end.
+Design decision for review: the overlap threshold for frame selection depends on the observed scroll per step. Mark it as requires verification until the live test.
 
+## Cycle 4: settings window
+Base: `main` after cycle 3 is merged.
 Steps:
-1. Releasing LMB copies the stitched result to the clipboard (`Clipboard.SetImage`).
-2. Releasing the combo ends capture mode.
-3. Tray notification when the copy succeeds.
-4. Settings window: combo, frame limit fixed at 5 for now.
+1. Settings window: hotkey (F9 default, single key allowed), frame limit fixed at 5 for now.
+2. Save to `%APPDATA%\ScrollShot\settings.json`.
+3. Replace the "Settings opens settings.json" tray action with the window.
 
-Acceptance:
-- Full flow works on Windows 10 x64.
-- Result pastes into a browser or document.
+Acceptance: settings save and reload; the new hotkey takes effect after restart.
 
 ## Guard notes (proposed, for review on cycle 1)
 - Screenshots may contain passwords or personal data. Keep frames in memory only. Do not write them to disk. Clear them after the clipboard copy.
