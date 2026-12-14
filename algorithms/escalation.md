@@ -11,7 +11,7 @@ Return to mid mode when either:
 - the senior has finished the architecture, and the mids can build it alone; or
 - senior-level work is no longer needed. This keeps token use efficient.
 
-Proposal: the senior recommends the return, and the owner decides. Not yet confirmed.
+The senior recommends the return, and the owner decides.
 
 ## Record
 - The current mode and every switch are written into `preview_task_<project>` and into the log in `logs/`.

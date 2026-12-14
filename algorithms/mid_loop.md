@@ -4,7 +4,7 @@ Mode: mid. The main orchestrator is `mid_builder`. Both mids review every report
 
 ## Iteration limits
 - Per cycle: maximum 2 iterations. If the cycle is not done after 2, stop and escalate to the owner.
-- Per project: not set yet. The owner decides (`max_iterations_per_project` in config).
+- No limit per project. A project lives across many versions (v0.1 … v0.N), so a lifetime cap would block later versions.
 
 ## Steps
 1. Read `preview_task_<project>`. Record what was understood and taken into development, and the mode.
