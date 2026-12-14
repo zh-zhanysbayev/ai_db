@@ -2,7 +2,7 @@
 
 Project: ScrollShot
 Cycle: 5 (fix round: overlay blocks wheel; black captures after first use)
-Status: **success on build and automated tests; steps 5 and 6 require the owner's live tests. Step 6 (diagnostic split) added after the step 5 live result.**
+Status: **success on build and automated tests; step 7 requires the owner's live test.** Step 7 (selection outline) added after the step 6 result: the full-screen overlay window was the wheel blocker.
 Branch: `scrollshot/cycle-5` (pushed to origin, not merged into `main`). Base: `scrollshot/cycle-4` at `a0252b3`.
 Commit: head of `scrollshot/cycle-5`.
 Task files were read from `origin/main` (`aecc3ca`).
@@ -11,7 +11,32 @@ Task files were read from `origin/main` (`aecc3ca`).
 **Step 5 (SendMessageTimeout to the deepest child, from a worker thread).** History: steps 1-3 fixed the black captures but not the wheel. Step 4 (PostMessage to the top-level window) was implemented after the first failed live test; in the second live test screenshots worked but the target ignored the posted message (Firefox `MozillaWindowClass`, Explorer `CabinetWClass`; log `post ok`, every burst `NoNewContent`). Step 5 replaces the PostMessage in step 4; the step 4 routing (which window is below the overlay) is kept.
 If step 5 fails too, the inbox says the next move is a different visual signal for camera mode. That is a spec change and needs the owner's approval; I did not start it.
 
-## Step 6 (this round): diagnostic split
+## Step 7 (this round): selection outline instead of a full-screen overlay
+Steps 1-6 stay as they are, except that the full-screen dim is gone from the normal path.
+- **No full-screen window and no dim layer.** F9 held (camera mode) now shows nothing by itself. This changes spec item 2 ("F9 held dims the screen"); the owner chose the outline (2026-12-15 per the inbox).
+- **Selection outline:** four thin solid bars (2 px) just outside the rectangle (top, bottom, left, right), so they never cover the captured area. They follow the pointer while the rectangle is drawn. Geometry is in `ScrollShot.Core/Capture/OutlineGeometry.cs`.
+- **Limit frame:** four 6 px edge bars per monitor (top, bottom, left, right), not covering the centre.
+- **Each bar** is an `OverlayWindow`: opaque, not layered (`AllowsTransparency=false`), `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`, `WDA_EXCLUDEFROMCAPTURE`. Styles and exclusion are applied at creation, on every show, and repaired if lost (steps 1-3 logic kept). Bars are created when needed, closed when not needed, and all closed when camera mode ends.
+- **Log on each show of a bar:** `Overlay <kind> <side> bar shown: rectangle ...; window ...; WS_EX_TRANSPARENT=... display affinity=0x11` (repairs are logged as `REPAIRED`). Moving a visible bar is not logged (it would write a line per mouse move).
+- **Capture-area diagnostics, for every capture:**
+  - `Capture area: selection physical X,Y WxH; logical WxH; scale factor S; frame 1 grabbed WxH physical`
+  - `Copied to clipboard: N frames stitched into WxH physical (WxH logical, scale S); selection was WxH physical`
+  - `Grab clipped to the virtual screen: wanted ..., got ..., (virtual screen ...)` if the grab had to be cut.
+  - The scale is the monitor DPI / 96 (`GetDpiForMonitor`). Numbers in the log use the invariant culture.
+- The wheel forwarding (steps 4-5) is still in the hook but should now rarely trigger: it only acts when a bar is the window under the cursor. `DiagnosticNoOverlay` is kept (default false).
+- Observation to keep: with LMB held the page froze inside the rectangle too. With the outline there is no window over the rectangle, so this should be gone; the live test decides.
+
+## Owner test (step 7)
+Restart ScrollShot (it must be the new build), make sure both diagnostic keys are false. Open Firefox with a long page. Hold F9, press and hold LMB and draw a rectangle over the page, then scroll the wheel **once**, then release (and take the screenshot by pasting it into a document).
+Look for:
+1. **Screen:** no dim, only a thin blue frame around the rectangle (and a thin green frame at the monitor edges after the 5th burst). The page scrolls under it, with F9 held and also with LMB held.
+2. **Log, `Overlay selection ... bar shown` lines:** `WS_EX_TRANSPARENT=True`, `display affinity=0x11` for all four bars.
+3. **Log, `Capture area:`:** physical size vs logical size and the scale factor. If the pasted picture covers only a third of the selection, compare: (a) the physical selection, (b) `frame 1 grabbed`, (c) the stitched size, (d) any `Grab clipped` line. A scale factor of 1.00 on a high-DPI screen would mean the process is not seeing the real DPI.
+4. **Log, burst lines:** `Burst 1/5: Kept` (not `NoNewContent`) after the page moved. If the wheel was forwarded the log has `Wheel forwarded ...`; with the outline it should appear only when the cursor is exactly on a bar, and each notch must move the page once.
+5. **Pasted picture:** the blue frame must not be in it.
+Send the log of that run.
+
+## Step 6 (previous round): diagnostic split
 Only step 6 was implemented. Normal behaviour is unchanged (both keys are off by default).
 - `settings.json` has two new keys, both `false` by default (`AppSettings.DiagnosticNoOverlay`, `DiagnosticNoForward`). They are not in the settings window. Saving from the settings window keeps their current values (it would otherwise have wiped them).
 - `"DiagnosticNoOverlay": true`: camera mode runs (hook, LMB, frames) but `OverlayManager` creates and shows no window.
@@ -58,7 +83,10 @@ Turn the key back to `false` (or remove it) after each test.
 - New tests (pure logic, no display): `DeepestChildTests` (walks to the deepest child, no child, child equals parent, cycle, the screen point reaches every level); `WheelRoutingTests` from step 4 still pass.
 - Not tested automatically: the real `SendMessageTimeout` into Firefox or Explorer. I did not open applications, move the mouse, press keys, use the screen or start ScrollShot.
 
-## Process check (before reporting, step 6 round)
+## Process check (step 7 round)
+Build: 0 warnings, 0 errors. Tests: **128 passed, 0 failed, 4 skipped** (desktop tests off; new: `OutlineGeometryTests` (4) and capture-area diagnostics tests (2); the desktop overlay tests were adapted to the bars but not run, so their updated expectations are unverified). `tasklist` / process list: **no `testhost` and no `ScrollShot` process is running.** I did not open applications, move the mouse, press keys or use the screen, and did not start ScrollShot.
+
+## Process check (step 6 round)
 Build: 0 warnings, 0 errors. Tests: **122 passed, 0 failed, 4 skipped** (desktop tests off; 4 new tests for the diagnostic keys and the suppressed overlay manager, which needs no display). No `testhost` is running. **A `ScrollShot.App.exe` (PID 2416) is running; I did not start it and did not stop it** (it is presumably your own instance, and it runs the old build until restarted).
 
 ## Process check (previous round)

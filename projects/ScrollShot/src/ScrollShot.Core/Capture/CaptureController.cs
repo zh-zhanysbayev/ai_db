@@ -38,6 +38,7 @@ public sealed class CaptureController
     private bool _inBurst;
     private int _session;
     private int _anchorX, _anchorY;
+    private double _scale = 1.0;
 
     public CaptureController(ICaptureHost host, CaptureOptions? options = null)
     {
@@ -168,6 +169,9 @@ public sealed class CaptureController
             Log?.Invoke("Frame 1 grab failed");
             return false;
         }
+        _scale = Math.Max(0.1, _host.GetScale(Area));
+        Log?.Invoke($"Capture area: selection physical {Area.X},{Area.Y} {Area.Width}x{Area.Height}; " +
+                    $"logical {Logical(Area.Width)}x{Logical(Area.Height)}; scale factor {Scale2}; frame 1 grabbed {frame.Width}x{frame.Height} physical");
         WarnIfBlack(frame, "frame 1");
         _stitcher.Add(frame);
         _frame1Taken = true;
@@ -239,7 +243,9 @@ public sealed class CaptureController
         var ok = _host.CopyToClipboard(image);
         var (w, h) = (image.Width, image.Height);
         image.Clear();
-        Log?.Invoke(ok ? $"Copied to clipboard: {kept} frames stitched into {w}x{h}" : "Clipboard copy failed");
+        Log?.Invoke(ok
+            ? $"Copied to clipboard: {kept} frames stitched into {w}x{h} physical ({Logical(w)}x{Logical(h)} logical, scale {Scale2}); selection was {Area.Width}x{Area.Height} physical"
+            : "Clipboard copy failed");
         if (notify) _host.Notify(ok ? $"Screenshot copied to clipboard ({w}x{h})." : "Could not copy the screenshot to the clipboard.");
     }
 
@@ -263,6 +269,10 @@ public sealed class CaptureController
         BurstCount = 0;
         Area = default;
     }
+
+    private string Scale2 => _scale.ToString("F2", System.Globalization.CultureInfo.InvariantCulture); // log stays machine-independent
+
+    private int Logical(int physical) => (int)Math.Round(physical / _scale);
 
     private FrameStitcher NewStitcher() => new(_options.MinNewFraction);
 

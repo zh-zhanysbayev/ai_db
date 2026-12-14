@@ -48,6 +48,8 @@ internal static class ScreenGrabber
         var v = SystemInformation.VirtualScreen;
         var r = area.Intersect(new ScreenRect(v.X, v.Y, v.Width, v.Height));
         if (r.IsEmpty) return null;
+        if (r != area)
+            AppLog.Write($"Grab clipped to the virtual screen: wanted {area.X},{area.Y} {area.Width}x{area.Height}, got {r.X},{r.Y} {r.Width}x{r.Height} (virtual screen {v.X},{v.Y} {v.Width}x{v.Height})");
 
         IntPtr screenDc = IntPtr.Zero, memDc = IntPtr.Zero, dib = IntPtr.Zero, oldObj = IntPtr.Zero;
         try

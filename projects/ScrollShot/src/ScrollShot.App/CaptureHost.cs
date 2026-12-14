@@ -72,6 +72,19 @@ internal sealed class CaptureHost : ICaptureHost, IDisposable
         return false;
     }
 
+    public double GetScale(ScreenRect area)
+    {
+        try
+        {
+            var pt = new NativeMethods.POINT { X = area.X + area.Width / 2, Y = area.Y + area.Height / 2 };
+            var monitor = NativeMethods.MonitorFromPoint(pt, 2 /* MONITOR_DEFAULTTONEAREST */);
+            if (monitor != IntPtr.Zero && NativeMethods.GetDpiForMonitor(monitor, 0 /* MDT_EFFECTIVE_DPI */, out var dpiX, out _) == 0 && dpiX > 0)
+                return dpiX / 96.0;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+        return 1.0;
+    }
+
     public void Notify(string text) => _notify(text);
 
     public void Dispose() => _overlays.Dispose();

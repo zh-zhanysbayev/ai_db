@@ -55,6 +55,9 @@ internal sealed class FakeHost : ICaptureHost
 
     public void Notify(string text) => Notices.Add(text);
 
+    public double Scale { get; set; } = 1.0;
+    public double GetScale(ScreenRect area) => Scale;
+
     /// <summary>The pause passes: the live timer fires (the newest one).</summary>
     public void Pause()
     {
@@ -211,6 +214,44 @@ public class CaptureControllerTests
         _c.LeftUp();
         Assert.Empty(_host.Grabs);
         Assert.Empty(_host.Clipboard);
+    }
+
+    // ---- capture-area diagnostics ----
+
+    [Fact]
+    public void Diagnostics_LogSelectionPhysicalAndLogical_WithScale_AndStitchedSize()
+    {
+        _host.Scale = 1.25;
+        _c.HotkeyDown();
+        _c.LeftDown(100, 100);
+        _c.Move(300, 300);            // 200 x 200 physical
+        _c.Wheel();
+        _host.Scroll += 100;
+        _host.Pause();
+        _c.LeftUp();
+
+        var area = _log.Single(l => l.StartsWith("Capture area:"));
+        Assert.Contains("physical 100,100 200x200", area);
+        Assert.Contains("logical 160x160", area);
+        Assert.Contains("scale factor 1.25", area);
+        Assert.Contains("frame 1 grabbed 20x200", area);   // the fake grabs 20 px wide frames
+
+        var copied = _log.Single(l => l.StartsWith("Copied to clipboard:"));
+        Assert.Contains("stitched into 20x300 physical", copied);
+        Assert.Contains("(16x240 logical, scale 1.25)", copied);
+        Assert.Contains("selection was 200x200 physical", copied);
+    }
+
+    [Fact]
+    public void Diagnostics_AreLoggedForEveryCapture()
+    {
+        StartCapture();
+        _c.LeftUp();
+        _c.LeftDown(100, 100);
+        _c.Move(120, 200);
+        _c.LeftUp();
+        Assert.Equal(2, _log.Count(l => l.StartsWith("Capture area:")));
+        Assert.Equal(2, _log.Count(l => l.StartsWith("Copied to clipboard:")));
     }
 
     // ---- bursts ----

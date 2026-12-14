@@ -23,6 +23,9 @@ public interface ICaptureHost
     /// <summary>Puts the image on the clipboard (Clipboard.SetImage). Returns false on failure. The caller clears the image afterwards.</summary>
     bool CopyToClipboard(Frame image);
 
+    /// <summary>Display scale factor (1.0 = 96 dpi, 1.25 = 120 dpi) of the monitor under the area. For the log only.</summary>
+    double GetScale(ScreenRect area) => 1.0;
+
     /// <summary>Tray notification for the user.</summary>
     void Notify(string text);
 }

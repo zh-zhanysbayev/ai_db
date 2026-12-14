@@ -40,7 +40,7 @@ public class OverlayExclusionTests
         // Excluded: the screen looks the same with the overlays up. The desktop is live (clock, caret, other windows repaint),
         // so the allowed change is the measured noise floor plus a small margin, never an absolute zero.
         Assert.True(r.AllWindowsConfirmedExcluded);
-        Assert.True(r.WholeScreenChanged <= r.NoiseWhole + 0.01, $"Whole screen changed by {r.WholeScreenChanged:P2} (noise floor {r.NoiseWhole:P2}); the dim layer leaked into the capture");
+        Assert.True(r.WholeScreenChanged <= r.NoiseWhole + 0.01, $"Whole screen changed by {r.WholeScreenChanged:P2} (noise floor {r.NoiseWhole:P2}); an overlay bar leaked into the capture");
         Assert.True(r.RingChanged <= r.NoiseRing + 0.01, $"Monitor edge ring changed by {r.RingChanged:P2} (noise floor {r.NoiseRing:P2}); the green frame leaked into the capture");
         Assert.True(r.InsideHoleChanged <= r.NoiseHole + 0.01, $"Selection area changed by {r.InsideHoleChanged:P2} (noise floor {r.NoiseHole:P2}); an overlay leaked into the capture area");
     }
@@ -51,10 +51,9 @@ public class OverlayExclusionTests
         var r = RunSta(exclude: false);
         _out.WriteLine(r.ToString());
 
-        // Same scenario with exclusion off. The dim layer darkens everything outside the hole and the green frame covers the edges
-        // (the taskbar may stay above one edge), so a large part of the screen must differ. This proves the test above can see a leak.
+        // Same scenario with exclusion off. The green frame covers the edges (the taskbar may stay above one edge), so the edge ring must differ. This proves the test above can see a leak.
         Assert.False(r.AllWindowsConfirmedExcluded);
-        Assert.True(r.WholeScreenChanged > r.NoiseWhole + 0.30, $"Control failed: screen changed only {r.WholeScreenChanged:P2} (noise {r.NoiseWhole:P2}), so a leaking overlay would go unnoticed");
+        Assert.True(r.RingChanged > r.NoiseRing + 0.50, $"Control failed: edge ring changed only {r.RingChanged:P2} (noise {r.NoiseRing:P2}), so a leaking green frame would go unnoticed");
         Assert.True(r.MaxEdgeChanged > 0.80, $"Control failed: no screen edge shows the green frame (best edge {r.MaxEdgeChanged:P2})");
     }
 

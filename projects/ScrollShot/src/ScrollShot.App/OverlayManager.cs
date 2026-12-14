@@ -6,15 +6,21 @@ using ScrollShot.Core.Capture;
 
 namespace ScrollShot.App;
 
-/// <summary>Owns one <see cref="OverlayWindow"/> per monitor and shows the controller's <see cref="OverlayState"/> on them.</summary>
+/// <summary>
+/// Shows the controller's <see cref="OverlayState"/> as thin bars: four around the selection rectangle, and four along the edges
+/// of every monitor for the limit frame. There is no full-screen window and no dim layer. All bars are click-through and
+/// excluded from capture. Bars are created when needed and closed when not needed; when camera mode ends everything is closed,
+/// so no window is reused across sessions.
+/// </summary>
 internal sealed class OverlayManager : IDisposable
 {
     /// <summary>Capture exclusion exists from Windows 10 version 2004 (build 19041).</summary>
     public static bool IsExclusionSupported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041);
 
     private readonly bool _exclude;
-    private readonly List<OverlayWindow> _windows = new();
-    private string _signature = "";
+    private readonly bool _suppressed;
+    private readonly List<OverlayWindow> _selection = new();
+    private readonly List<OverlayWindow> _limit = new();
 
     /// <param name="excludeFromCapture">Always true in the app. The test turns it off to prove the test can see an overlay.</param>
     /// <param name="suppressed">Diagnostic (DiagnosticNoOverlay): no overlay window is ever created or shown.</param>
@@ -24,21 +30,15 @@ internal sealed class OverlayManager : IDisposable
         _suppressed = suppressed;
     }
 
-    private readonly bool _suppressed;
+    /// <summary>All bars that exist right now (empty when camera mode is off). For tests.</summary>
+    internal IReadOnlyList<OverlayWindow> Windows => _selection.Concat(_limit).ToArray();
 
-    /// <summary>True when every overlay window is confirmed excluded from capture (vacuously true before the first show).</summary>
-    public bool AllExcluded => !_exclude || _windows.All(w => w.Excluded);
+    /// <summary>True when every existing bar is confirmed excluded from capture (vacuously true when there are none).</summary>
+    public bool AllExcluded => !_exclude || Windows.All(w => w.Excluded);
 
-    /// <summary>Windows of the current camera-mode session (empty when camera mode is off). For tests.</summary>
-    internal IReadOnlyList<OverlayWindow> Windows => _windows;
+    /// <summary>True when the handle is one of our bars.</summary>
+    public bool IsOverlay(IntPtr hwnd) => hwnd != IntPtr.Zero && Windows.Any(w => w.Handle == hwnd);
 
-    /// <summary>True when the handle is one of the overlay windows of the current session.</summary>
-    public bool IsOverlay(IntPtr hwnd) => hwnd != IntPtr.Zero && _windows.Any(w => w.Handle == hwnd);
-
-    /// <summary>
-    /// Camera mode on: windows are created fresh for the session. Camera mode off: they are closed.
-    /// Windows are never reused across sessions.
-    /// </summary>
     public void Show(OverlayState state)
     {
         if (_suppressed) return;
@@ -47,31 +47,46 @@ internal sealed class OverlayManager : IDisposable
             Hide();
             return;
         }
-        EnsureWindows();
-        foreach (var w in _windows) w.Present(state);
+
+        // state.Dim only says camera mode is on; there is no dim layer any more.
+        Sync(_selection, state.Selection is { } sel ? OutlineGeometry.SelectionBars(sel) : Array.Empty<ScreenRect>(),
+            "selection", OverlayWindow.SelectionColor);
+        Sync(_limit, state.LimitReached ? Screen.AllScreens.SelectMany(s =>
+                OutlineGeometry.EdgeBars(new ScreenRect(s.Bounds.X, s.Bounds.Y, s.Bounds.Width, s.Bounds.Height))).ToArray()
+                : Array.Empty<ScreenRect>(),
+            "limit", OverlayWindow.LimitColor);
     }
 
-    /// <summary>Camera mode off: closes and forgets every overlay window.</summary>
-    public void Hide() => CloseWindows();
-
-    private void EnsureWindows()
+    /// <summary>Camera mode off: closes every bar.</summary>
+    public void Hide()
     {
-        var screens = Screen.AllScreens;
-        var signature = string.Join("|", screens.Select(s => s.Bounds));
-        if (signature == _signature && _windows.Count > 0) return;
-
-        CloseWindows();
-        foreach (var s in screens)
-            _windows.Add(new OverlayWindow(new ScreenRect(s.Bounds.X, s.Bounds.Y, s.Bounds.Width, s.Bounds.Height), _exclude));
-        _signature = signature;
+        CloseAll(_selection);
+        CloseAll(_limit);
     }
 
-    private void CloseWindows()
+    private static readonly string[] Sides = { "top", "bottom", "left", "right" };
+
+    private void Sync(List<OverlayWindow> windows, IReadOnlyList<ScreenRect> wanted, string kind, System.Windows.Media.Color color)
     {
-        foreach (var w in _windows) w.Close();
-        _windows.Clear();
-        _signature = "";
+        if (wanted.Count == 0)
+        {
+            CloseAll(windows);
+            return;
+        }
+        if (windows.Count != wanted.Count)
+        {
+            CloseAll(windows);
+            for (var i = 0; i < wanted.Count; i++)
+                windows.Add(new OverlayWindow($"{kind} {Sides[i % 4]}", wanted[i], color, _exclude));
+        }
+        for (var i = 0; i < wanted.Count; i++) windows[i].Present(wanted[i]);
     }
 
-    public void Dispose() => CloseWindows();
+    private static void CloseAll(List<OverlayWindow> windows)
+    {
+        foreach (var w in windows) w.Close();
+        windows.Clear();
+    }
+
+    public void Dispose() => Hide();
 }

@@ -28,6 +28,7 @@ public class OverlaySessionTests
     }
 
     private static readonly OverlayState Dim = new(true, null, false);
+    private static readonly OverlayState Outline = new(true, new ScreenRect(200, 200, 300, 200), false);
 
     private static void AssertProtected(OverlayWindow w)
     {
@@ -50,8 +51,10 @@ public class OverlaySessionTests
             for (var session = 0; session < 3; session++)
             {
                 m.Show(Dim);
-                m.Show(new OverlayState(true, new ScreenRect(50, 50, 200, 200), false)); // state updates inside a session
-                Assert.NotEmpty(m.Windows);
+                Assert.Empty(m.Windows);   // camera mode alone shows nothing: no full-screen window
+                m.Show(Outline);
+                m.Show(new OverlayState(true, new ScreenRect(50, 50, 200, 200), false)); // the rectangle follows the pointer
+                Assert.Equal(4, m.Windows.Count);
                 foreach (var w in m.Windows)
                 {
                     Assert.DoesNotContain(w, seen);   // never reused across sessions
@@ -70,7 +73,7 @@ public class OverlaySessionTests
         RunSta(() =>
         {
             using var m = new OverlayManager();
-            m.Show(Dim);
+            m.Show(Outline);
             var w = m.Windows[0];
             // Simulate the suspected failure: affinity and click-through lost while the window lives on.
             NativeMethods.SetWindowDisplayAffinity(w.Handle, 0);
@@ -78,7 +81,7 @@ public class OverlaySessionTests
             Assert.False(w.ReadDiagnostics().Transparent);
             Assert.Equal(0u, w.ReadDiagnostics().Affinity);
 
-            m.Show(Dim);
+            m.Show(Outline);
 
             AssertProtected(w);
         });
